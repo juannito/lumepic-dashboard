@@ -3051,6 +3051,31 @@ function ConsolidatedDashboard({
     return albums;
   }, [allProfiles, selectedEventFilter, customEvents]);
 
+  const exportSalesByEventCsv = () => {
+    const es = language === "es";
+    const header = es
+      ? ["Evento", "Fecha", "Bruto", "Neto", "Ordenes", "Publicadas", "Vendidas", "Ratio %", "ROI (neto/foto)", "Conv. % (ordenes/vistas)", "Fotos por orden", "Vistas"]
+      : ["Event", "Date", "Gross", "Net", "Orders", "Published", "Sold", "Ratio %", "ROI (net/photo)", "Conv. % (orders/views)", "Photos per order", "Views"];
+    const rows = consolidatedAlbums.map((album) => [
+      album.title,
+      album.createdAt ? String(album.createdAt).slice(0, 10) : "",
+      album.revenue.toFixed(2),
+      album.netRevenue.toFixed(2),
+      String(album.sales),
+      String(album.photos),
+      String(album.soldPhotos),
+      album.conversion.toFixed(1),
+      album.photos > 0 ? (album.netRevenue / album.photos).toFixed(2) : "",
+      album.views > 0 ? ((album.sales / album.views) * 100).toFixed(2) : "",
+      album.sales > 0 ? (album.soldPhotos / album.sales).toFixed(1) : "",
+      String(album.views),
+    ]);
+    downloadCsv(
+      `sales-by-event-${new Date().toISOString().slice(0, 10)}.csv`,
+      [header, ...rows],
+    );
+  };
+
   return (
     <>
       <KpiGrid totals={consolidated.totals} language={language} />
@@ -3508,7 +3533,17 @@ function ConsolidatedDashboard({
               <h2>{t.salesByEvent}</h2>
               <p>{t.salesByEventDesc}</p>
             </div>
-            <Album size={21} />
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <button
+                className="text-button"
+                disabled={consolidatedAlbums.length === 0}
+                onClick={exportSalesByEventCsv}
+              >
+                <Download size={16} />
+                CSV
+              </button>
+              <Album size={21} />
+            </div>
           </header>
           <div className="table-wrap">
             <table>
@@ -3530,6 +3565,24 @@ function ConsolidatedDashboard({
                     }
                   >
                     ROI
+                  </th>
+                  <th
+                    title={
+                      language === "es"
+                        ? "Órdenes / vistas del álbum"
+                        : "Orders / album views"
+                    }
+                  >
+                    CONV.
+                  </th>
+                  <th
+                    title={
+                      language === "es"
+                        ? "Fotos vendidas por orden"
+                        : "Photos sold per order"
+                    }
+                  >
+                    {language === "es" ? "FOTOS/ORD." : "PHOTOS/ORD."}
                   </th>
                   <th>{t.views}</th>
                 </tr>
@@ -3562,13 +3615,25 @@ function ConsolidatedDashboard({
                         ? money.format(album.netRevenue / album.photos)
                         : "—"}
                     </td>
+                    <td data-label="CONV.">
+                      {album.views > 0
+                        ? `${((album.sales / album.views) * 100).toFixed(2)}%`
+                        : "—"}
+                    </td>
+                    <td
+                      data-label={language === "es" ? "FOTOS/ORD." : "PHOTOS/ORD."}
+                    >
+                      {album.sales > 0
+                        ? (album.soldPhotos / album.sales).toFixed(1)
+                        : "—"}
+                    </td>
                     <td data-label={t.views}>{compact.format(album.views)}</td>
                   </tr>
                 ))}
                 {consolidatedAlbums.length === 0 && (
                   <tr>
                     <td
-                      colSpan={10}
+                      colSpan={12}
                       style={{
                         textAlign: "center",
                         color: "var(--muted)",
