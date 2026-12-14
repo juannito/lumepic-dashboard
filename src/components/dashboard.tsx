@@ -2470,6 +2470,7 @@ function ConsolidatedDashboard({
   isLargeRange: boolean;
 }) {
   const [metric, setMetric] = useState<"revenue" | "photos">("revenue");
+  const [peakTz, setPeakTz] = useState<PeakTimezone>("utc");
   const [selectedEventFilter, setSelectedEventFilter] = useState<string>("all");
   const [unitOverride, setUnitOverride] = useState<"hour" | "day" | null>(null);
   const [seriesMode, setSeriesMode] = useState<"total" | "events">("total");
@@ -3051,16 +3052,24 @@ function ConsolidatedDashboard({
     return albums;
   }, [allProfiles, selectedEventFilter, customEvents]);
 
+  const albumPeakDays = useMemo(() => computeAlbumPeakDays(allProfiles, peakTz), [allProfiles, peakTz]);
+
   const exportSalesByEventCsv = () => {
     const es = language === "es";
     const header = es
-      ? ["Evento", "Fecha", "Bruto", "Neto", "Ordenes", "Publicadas", "Vendidas", "Ratio %", "ROI (neto/foto)", "Conv. % (ordenes/vistas)", "Fotos por orden", "Vistas"]
-      : ["Event", "Date", "Gross", "Net", "Orders", "Published", "Sold", "Ratio %", "ROI (net/photo)", "Conv. % (orders/views)", "Photos per order", "Views"];
-    const rows = consolidatedAlbums.map((album) => [
+      ? ["Evento", "Fecha", "Bruto", "Neto", "Dia pico", "Dias desde evento", "Ordenes dia pico", "Neto dia pico", "Ordenes", "Publicadas", "Vendidas", "Ratio %", "ROI (neto/foto)", "Conv. % (ordenes/vistas)", "Fotos por orden", "Vistas"]
+      : ["Event", "Date", "Gross", "Net", "Peak day", "Days after event", "Peak day orders", "Peak day net", "Orders", "Published", "Sold", "Ratio %", "ROI (net/photo)", "Conv. % (orders/views)", "Photos per order", "Views"];
+    const rows = consolidatedAlbums.map((album) => {
+      const peak = albumPeakDays.get(album.id);
+      return [
       album.title,
       album.createdAt ? String(album.createdAt).slice(0, 10) : "",
       album.revenue.toFixed(2),
       album.netRevenue.toFixed(2),
+      peak ? peak.day : "",
+      peak && peak.offsetDays !== null ? String(peak.offsetDays) : "",
+      peak ? String(peak.orders) : "",
+      peak ? peak.net.toFixed(2) : "",
       String(album.sales),
       String(album.photos),
       String(album.soldPhotos),
@@ -3069,7 +3078,8 @@ function ConsolidatedDashboard({
       album.views > 0 ? ((album.sales / album.views) * 100).toFixed(2) : "",
       album.sales > 0 ? (album.soldPhotos / album.sales).toFixed(1) : "",
       String(album.views),
-    ]);
+      ];
+    });
     downloadCsv(
       `sales-by-event-${new Date().toISOString().slice(0, 10)}.csv`,
       [header, ...rows],
@@ -3534,6 +3544,14 @@ function ConsolidatedDashboard({
               <p>{t.salesByEventDesc}</p>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <SegmentedToggle
+                value={peakTz}
+                onChange={(v) => setPeakTz(v as PeakTimezone)}
+                options={[
+                  { value: "utc", label: "UTC" },
+                  { value: "local", label: language === "es" ? "Hora local" : "Local time" },
+                ]}
+              />
               <button
                 className="text-button"
                 disabled={consolidatedAlbums.length === 0}
@@ -3553,6 +3571,15 @@ function ConsolidatedDashboard({
                   <th>{t.date}</th>
                   <th>{t.tableGross}</th>
                   <th>{t.tableNet}</th>
+                  <th
+                    title={
+                      language === "es"
+                        ? "Neto del mejor dia de ventas (UTC como Lumepic, o tu hora local segun el selector). Pasa el mouse para ver el dia."
+                        : "Net of the best sales day (UTC like Lumepic, or your local time per the toggle). Hover for the day."
+                    }
+                  >
+                    {language === "es" ? "PICO" : "PEAK"}
+                  </th>
                   <th>ORDERS</th>
                   <th>PUBLISHED</th>
                   <th>SALES</th>
@@ -3602,6 +3629,14 @@ function ConsolidatedDashboard({
                     <td data-label={t.tableNet}>
                       {money.format(album.netRevenue)}
                     </td>
+                    <td
+                      data-label={language === "es" ? "PICO" : "PEAK"}
+                      title={peakDayTitle(albumPeakDays.get(album.id), language)}
+                    >
+                      {albumPeakDays.has(album.id)
+                        ? money.format(albumPeakDays.get(album.id)!.net)
+                        : "—"}
+                    </td>
                     <td data-label="ORDERS">{album.sales}</td>
                     <td data-label="PUBLISHED">
                       {compact.format(album.photos)}
@@ -3633,7 +3668,7 @@ function ConsolidatedDashboard({
                 {consolidatedAlbums.length === 0 && (
                   <tr>
                     <td
-                      colSpan={12}
+                      colSpan={13}
                       style={{
                         textAlign: "center",
                         color: "var(--muted)",
@@ -3657,6 +3692,101 @@ function ConsolidatedDashboard({
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const COHORT_MONTHS = 12;
+
+type AlbumPeakDay = { day: string; orders: number; photos: number; net: number; offsetDays: number | null };
+
+type PeakTimezone = "utc" | "local";
+
+// UTC matches Lumepic's own dashboard; local uses the browser's timezone.
+function dayKey(time: number, tz: PeakTimezone) {
+  if (tz === "utc") return new Date(time).toISOString().slice(0, 10);
+  const d = new Date(time);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+function dayKeyToTime(day: string) {
+  const [y, m, d] = day.split("-").map(Number);
+  return Date.UTC(y, m - 1, d);
+}
+
+function formatPeakDay(day: string, language: Language) {
+  return new Date(dayKeyToTime(day)).toLocaleDateString(language === "es" ? "es" : "en", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  });
+}
+
+// Best day (highest net, ties by orders) per album, with its offset from the
+// album's event date. Same sale-to-album attribution as the cohort table.
+function computeAlbumPeakDays(allProfiles: DashboardSummary[], tz: PeakTimezone) {
+  const albumDates = new Map<string, string>();
+  const days = new Map<string, Map<string, { orders: number; photos: number; net: number }>>();
+  const add = (albumId: string, day: string, photos: number, net: number) => {
+    if (!albumId) return;
+    const byDay = days.get(albumId) || new Map<string, { orders: number; photos: number; net: number }>();
+    const entry = byDay.get(day) || { orders: 0, photos: 0, net: 0 };
+    entry.orders += 1;
+    entry.photos += photos;
+    entry.net += net;
+    byDay.set(day, entry);
+    days.set(albumId, byDay);
+  };
+
+  allProfiles.forEach((profile) => {
+    profile.albums.forEach((album) => {
+      if (!albumDates.has(album.id)) albumDates.set(album.id, album.createdAt);
+    });
+    profile.sales.forEach((sale) => {
+      if (sale.isComped) return;
+      const time = new Date(sale.date).getTime();
+      if (isNaN(time)) return;
+      const day = dayKey(time, tz);
+      const albumIds = new Set(sale.photographs.map((photo) => photo.albumId).filter(Boolean));
+      if (albumIds.size === 1) {
+        add([...albumIds][0], day, sale.photos, sale.grossTotal);
+      } else if (albumIds.size > 1) {
+        // Mixed-album order: split the net by each album's share of the photos.
+        albumIds.forEach((id) => {
+          const count = sale.photographs.filter((photo) => photo.albumId === id).length;
+          add(id, day, count, sale.grossTotal * (count / sale.photographs.length));
+        });
+      } else {
+        const album = profile.albums.find((item) => isAlbumMatch(sale.album, item.title));
+        if (album) add(album.id, day, sale.photos, sale.grossTotal);
+      }
+    });
+  });
+
+  const peaks = new Map<string, AlbumPeakDay>();
+  days.forEach((byDay, albumId) => {
+    let best: { day: string; orders: number; photos: number; net: number } | null = null;
+    byDay.forEach((entry, day) => {
+      if (
+        !best ||
+        entry.net > best.net ||
+        (entry.net === best.net && entry.orders > best.orders)
+      ) {
+        best = { day, ...entry };
+      }
+    });
+    if (!best) return;
+    const eventTime = new Date(albumDates.get(albumId) || "").getTime();
+    const offsetDays = isNaN(eventTime)
+      ? null
+      : Math.round((dayKeyToTime((best as { day: string }).day) - dayKeyToTime(dayKey(eventTime, tz))) / DAY_MS);
+    peaks.set(albumId, { ...(best as { day: string; orders: number; photos: number; net: number }), offsetDays });
+  });
+  return peaks;
+}
+
+function peakDayTitle(peak: AlbumPeakDay | undefined, language: Language) {
+  if (!peak) return undefined;
+  const offset =
+    peak.offsetDays === null ? "" : ` (${peak.offsetDays >= 0 ? "+" : ""}${peak.offsetDays}d)`;
+  const orders = language === "es" ? "ordenes" : "orders";
+  return `${formatPeakDay(peak.day, language)}${offset} · ${peak.orders} ${orders}`;
+}
 
 // Same day-of-month N months later, clamped to the last day of shorter months.
 function addMonthsUtc(date: Date, months: number): Date {

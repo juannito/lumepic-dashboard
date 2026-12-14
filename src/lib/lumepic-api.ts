@@ -42,6 +42,83 @@ export type ProfileConfig = {
 
 const lumepicCache = new Map<string, CacheEntry>();
 
+// The Lumepic API throttles with several windows (x-ratelimit-*-short/medium/long,
+// 429 ThrottlerException). Cap in-flight requests, retry only short waits, and once a
+// long window is exhausted stop calling the API until it resets: retrying while
+// blocked only burns more quota. State lives on globalThis so every API route bundle
+// shares it.
+const MAX_CONCURRENT_REQUESTS = 4;
+const MAX_THROTTLE_RETRIES = 3;
+const MAX_RETRY_WAIT_MS = 10_000;
+
+type ThrottleState = { active: number; waiters: Array<() => void>; blockedUntil: Map<string, number> };
+const throttleState: ThrottleState = ((globalThis as any).__lumepicThrottle ??= {
+  active: 0,
+  waiters: [],
+  blockedUntil: new Map<string, number>()
+});
+
+async function acquireRequestSlot() {
+  if (throttleState.active < MAX_CONCURRENT_REQUESTS) {
+    throttleState.active += 1;
+    return;
+  }
+  await new Promise<void>((resolve) => throttleState.waiters.push(resolve));
+}
+
+function releaseRequestSlot() {
+  const next = throttleState.waiters.shift();
+  if (next) next();
+  else throttleState.active -= 1;
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Largest wait among retry-after, retry-after-short/medium/long (seconds), in ms.
+function throttleWaitMs(response: Response) {
+  let seconds = 0;
+  for (const name of ["retry-after", "retry-after-short", "retry-after-medium", "retry-after-long"]) {
+    const value = Number(response.headers.get(name));
+    if (Number.isFinite(value) && value > seconds) seconds = value;
+  }
+  return seconds * 1000;
+}
+
+function throttleBlockKey(token: string) {
+  return normalizeToken(token).slice(-12);
+}
+
+function throttleBlockedError(path: string, untilMs: number) {
+  const minutes = Math.max(1, Math.ceil((untilMs - Date.now()) / 60_000));
+  return new Error(`${path} returned 429: Lumepic limito las peticiones; reintenta en ~${minutes} min.`);
+}
+
+async function fetchWithThrottleRetry(path: string, token: string, init: RequestInit) {
+  const key = throttleBlockKey(token);
+  for (let attempt = 0; ; attempt += 1) {
+    const blockedUntil = throttleState.blockedUntil.get(key) ?? 0;
+    if (blockedUntil > Date.now()) throw throttleBlockedError(path, blockedUntil);
+
+    await acquireRequestSlot();
+    let response: Response;
+    try {
+      response = await fetch(`${LUMEPIC_API_BASE_URL}${path}`, init);
+    } finally {
+      releaseRequestSlot();
+    }
+    if (response.status !== 429) return response;
+
+    const waitMs = throttleWaitMs(response) || 1000 * 2 ** attempt;
+    if (waitMs > MAX_RETRY_WAIT_MS) {
+      throttleState.blockedUntil.set(key, Date.now() + waitMs);
+      return response;
+    }
+    if (attempt >= MAX_THROTTLE_RETRIES) return response;
+    await response.arrayBuffer().catch(() => null);
+    await sleep(waitMs + Math.random() * 250);
+  }
+}
+
 async function getCachedSales(ids: string[]): Promise<Record<string, Sale>> {
   const result: Record<string, Sale> = {};
   if (ids.length === 0) return result;
@@ -211,7 +288,7 @@ export async function lumepicFetch(path: string, token: string, bypassCache = fa
     if (cached && cached.expiresAt > Date.now()) return cached.value;
   }
 
-  const response = await fetch(`${LUMEPIC_API_BASE_URL}${path}`, {
+  const response = await fetchWithThrottleRetry(path, token, {
     headers: getLumepicAuthHeaders(token),
     cache: "no-store"
   });
@@ -291,9 +368,68 @@ export async function fetchAllSales(token: string, limit: number, bypassCache = 
 
 // /dashboard/photographer/stats replaces the decommissioned metrics, insights and
 // sales-by-activity endpoints. Without a date range it returns all-time totals.
-function fetchPhotographerStats(token: string, bypassCache = false, albumId?: string) {
-  const albumFilter = albumId ? `&albumId=${encodeURIComponent(albumId)}` : "";
-  return lumepicFetch(`/dashboard/photographer/stats?currency=usd${albumFilter}`, token, bypassCache);
+// Per-album stats rarely change, so they are persisted in SQLite and reused for
+// ALBUM_STATS_TTL_MS even when the caller bypasses the in-memory cache. If the API
+// fails (e.g. throttled) a stale row is served instead of losing the album's numbers.
+const ALBUM_STATS_TTL_MS = 15 * 60 * 1000;
+
+// Max album stats requested from the API per dashboard load; the rest keep their
+// cached values and fill in on following loads.
+const ALBUM_STATS_FETCH_BUDGET = 25;
+type StatsBudget = { left: number; skipped: number };
+
+async function fetchAlbumStatsPersisted(token: string, albumId: string, budget?: StatsBudget) {
+  const key = `${normalizeToken(token).slice(-12)}:${albumId}`;
+  let stale: unknown;
+  try {
+    const db = await getDb();
+    const row = await db.get<{ data: string; fetched_at: number }>(
+      "SELECT data, fetched_at FROM album_stats_cache WHERE key = ?",
+      key
+    );
+    if (row) {
+      stale = JSON.parse(row.data);
+      if (Date.now() - row.fetched_at < ALBUM_STATS_TTL_MS) return stale;
+    }
+  } catch (e) {
+    console.error("Error reading album stats cache:", e);
+  }
+
+  if (budget) {
+    if (budget.left <= 0) {
+      budget.skipped += 1;
+      return stale;
+    }
+    budget.left -= 1;
+  }
+
+  try {
+    const value = await lumepicFetch(
+      `/dashboard/photographer/stats?currency=usd&albumId=${encodeURIComponent(albumId)}`,
+      token,
+      true
+    );
+    try {
+      const db = await getDb();
+      await db.run(
+        "INSERT OR REPLACE INTO album_stats_cache (key, data, fetched_at) VALUES (?, ?, ?)",
+        key,
+        JSON.stringify(value),
+        Date.now()
+      );
+    } catch (e) {
+      console.error("Error writing album stats cache:", e);
+    }
+    return value;
+  } catch (e) {
+    if (stale !== undefined) return stale;
+    throw e;
+  }
+}
+
+function fetchPhotographerStats(token: string, bypassCache = false, albumId?: string, budget?: StatsBudget) {
+  if (albumId) return fetchAlbumStatsPersisted(token, albumId, budget);
+  return lumepicFetch("/dashboard/photographer/stats?currency=usd", token, bypassCache);
 }
 
 function extractBuyerInfo(
@@ -622,7 +758,11 @@ async function getLumepicSummaryForProfile(config: ProfileConfig, limit: number 
       await Promise.all([
         fetchAllSales(token, limit, bypassCache),
         fetchAllAlbums(token, bypassCache),
-        fetchPhotographerStats(token, bypassCache),
+        // Only feeds the album count, which falls back to albums.length.
+        Promise.resolve(fetchPhotographerStats(token, bypassCache)).catch((e) => {
+          console.warn("Global photographer stats unavailable:", e instanceof Error ? e.message : e);
+          return {};
+        }),
         lumepicFetch("/users/profile", token, bypassCache)
       ]);
 
@@ -651,10 +791,13 @@ async function getLumepicSummaryForProfile(config: ProfileConfig, limit: number 
       eventId: albumEventIdMap.get(album.id) || ""
     }));
 
+    const statsBudget: StatsBudget = { left: ALBUM_STATS_FETCH_BUDGET, skipped: 0 };
     albums = await Promise.all(
       albums.map(async (album) => {
         try {
-          const stats = asRecord(await fetchPhotographerStats(token, bypassCache, album.id));
+          const rawStats = await fetchPhotographerStats(token, bypassCache, album.id, statsBudget);
+          if (rawStats === undefined) return { ...album, netRevenue: 0 };
+          const stats = asRecord(rawStats);
           const photos = numberFrom(stats, ["photosUploadedCount"], album.photos);
           const soldPhotos = numberFrom(stats, ["photosSoldCount"], album.soldPhotos);
           return {
@@ -764,9 +907,17 @@ async function getLumepicSummaryForProfile(config: ProfileConfig, limit: number 
       activities,
       albums,
       sales: detailedSales,
-      warning: detailResult.failed
-        ? `Algunas ventas no cargaron detalle por limite de Lumepic; estime fees con ${(feeRate * 100).toFixed(1)}%.`
-        : undefined
+      warning:
+        [
+          detailResult.failed
+            ? `Algunas ventas no cargaron detalle por limite de Lumepic; estime fees con ${(feeRate * 100).toFixed(1)}%.`
+            : "",
+          statsBudget.skipped
+            ? `Stats de ${statsBudget.skipped} albumes pendientes por limite de Lumepic; se completan en las proximas cargas.`
+            : ""
+        ]
+          .filter(Boolean)
+          .join(" ") || undefined
     };
   } catch (error) {
     const errorMsg = error instanceof Error ? error.message : "error desconocido";

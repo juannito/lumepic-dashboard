@@ -40,6 +40,12 @@ export function getDb(): Promise<Database> {
         details_loaded INTEGER DEFAULT 0
       );
 
+      CREATE TABLE IF NOT EXISTS album_stats_cache (
+        key TEXT PRIMARY KEY,
+        data TEXT NOT NULL,
+        fetched_at INTEGER NOT NULL
+      );
+
       CREATE TABLE IF NOT EXISTS watcher_config (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
