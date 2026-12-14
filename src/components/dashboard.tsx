@@ -9,6 +9,7 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
   CircleDollarSign,
   Coins,
   Clock,
@@ -1137,6 +1138,223 @@ function SegmentedToggle({
           {option.label}
         </button>
       ))}
+    </div>
+  );
+}
+
+type EventOptionGroup = { label: string; options: { value: string; label: string }[] };
+const MAX_COMPARED_EVENTS = MAX_EVENT_LINES;
+
+// Searchable multi-select for events/albums. 0 selected = all events, 1 = that
+// event, 2+ = compare them as separate lines.
+function EventMultiSelect({
+  value,
+  onChange,
+  groups,
+  language,
+}: {
+  value: string[];
+  onChange: (next: string[]) => void;
+  groups: EventOptionGroup[];
+  language: Language;
+}) {
+  const es = language === "es";
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const labelOf = (v: string) => {
+    for (const group of groups) {
+      const found = group.options.find((o) => o.value === v);
+      if (found) return found.label;
+    }
+    return v;
+  };
+  const summary =
+    value.length === 0
+      ? es ? "Todos los eventos" : "All Events"
+      : value.length === 1
+        ? labelOf(value[0])
+        : es ? `${value.length} eventos` : `${value.length} events`;
+  const needle = query.trim().toLowerCase();
+  const atLimit = value.length >= MAX_COMPARED_EVENTS;
+  const toggle = (v: string) =>
+    onChange(value.includes(v) ? value.filter((x) => x !== v) : [...value, v]);
+
+  return (
+    <div ref={rootRef} style={{ position: "relative", flex: "1 1 200px", minWidth: 0, maxWidth: "340px" }}>
+      <button
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        style={{
+          width: "100%",
+          height: "36px",
+          display: "flex",
+          alignItems: "center",
+          gap: "8px",
+          padding: "0 12px",
+          border: "1px solid var(--line)",
+          borderRadius: "999px",
+          background: "var(--paper-2)",
+          color: "var(--ink)",
+          fontSize: "0.82rem",
+          fontWeight: 600,
+          cursor: "pointer",
+        }}
+      >
+        <Calendar size={14} style={{ flexShrink: 0 }} />
+        <span style={{ flex: 1, minWidth: 0, textAlign: "left", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          {summary}
+        </span>
+        <ChevronDown size={14} style={{ flexShrink: 0, opacity: 0.6 }} />
+      </button>
+      {open && (
+        <div
+          role="listbox"
+          aria-multiselectable="true"
+          style={{
+            position: "absolute",
+            top: "calc(100% + 6px)",
+            left: 0,
+            zIndex: 30,
+            width: "max(100%, 280px)",
+            maxHeight: "340px",
+            display: "flex",
+            flexDirection: "column",
+            background: "var(--white, #fff)",
+            border: "1px solid var(--line)",
+            borderRadius: "14px",
+            boxShadow: "0 12px 32px rgba(0,0,0,0.14)",
+            overflow: "hidden",
+          }}
+        >
+          <div style={{ padding: "8px", borderBottom: "1px solid var(--line-soft)" }}>
+            <input
+              autoFocus
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={es ? "Buscar evento…" : "Search event…"}
+              style={{
+                width: "100%",
+                height: "32px",
+                padding: "0 10px",
+                border: "1px solid var(--line)",
+                borderRadius: "8px",
+                background: "transparent",
+                color: "var(--ink)",
+                fontSize: "0.82rem",
+                outline: "none",
+              }}
+            />
+          </div>
+          <div style={{ overflowY: "auto", padding: "4px 0" }}>
+            {groups.map((group) => {
+              const options = group.options.filter((o) => !needle || o.label.toLowerCase().includes(needle));
+              if (options.length === 0) return null;
+              return (
+                <div key={group.label}>
+                  <div style={{ padding: "8px 12px 4px", fontSize: "0.68rem", fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", color: "var(--muted)" }}>
+                    {group.label}
+                  </div>
+                  {options.map((option) => {
+                    const checked = value.includes(option.value);
+                    const disabled = !checked && atLimit;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        role="option"
+                        aria-selected={checked}
+                        disabled={disabled}
+                        onClick={() => toggle(option.value)}
+                        style={{
+                          width: "100%",
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "10px",
+                          padding: "7px 12px",
+                          border: "none",
+                          background: checked ? "var(--paper-2)" : "transparent",
+                          color: "var(--ink)",
+                          fontSize: "0.82rem",
+                          textAlign: "left",
+                          cursor: disabled ? "not-allowed" : "pointer",
+                          opacity: disabled ? 0.4 : 1,
+                        }}
+                      >
+                        <span
+                          style={{
+                            width: "16px",
+                            height: "16px",
+                            flexShrink: 0,
+                            display: "grid",
+                            placeItems: "center",
+                            borderRadius: "4px",
+                            border: "1px solid var(--line)",
+                            background: checked ? "var(--ink)" : "transparent",
+                            color: "var(--white, #fff)",
+                          }}
+                        >
+                          {checked && <Check size={12} />}
+                        </span>
+                        <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {option.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: "8px",
+              padding: "8px 12px",
+              borderTop: "1px solid var(--line-soft)",
+              fontSize: "0.74rem",
+              color: "var(--muted)",
+            }}
+          >
+            <span>
+              {atLimit
+                ? es ? `Máximo ${MAX_COMPARED_EVENTS} eventos` : `Up to ${MAX_COMPARED_EVENTS} events`
+                : value.length >= 2
+                  ? es ? "Comparando en el gráfico" : "Comparing in chart"
+                  : es ? "Elige 2+ para comparar" : "Pick 2+ to compare"}
+            </span>
+            <button
+              type="button"
+              disabled={value.length === 0}
+              onClick={() => onChange([])}
+              style={{ border: "none", background: "transparent", color: "var(--ink)", fontWeight: 600, fontSize: "0.76rem", cursor: value.length ? "pointer" : "default", opacity: value.length ? 1 : 0.4 }}
+            >
+              {es ? "Limpiar" : "Clear"}
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -2493,7 +2711,10 @@ function ConsolidatedDashboard({
   setTimeZone: (val: TimeZoneMode) => void;
 }) {
   const [metric, setMetric] = useState<"revenue" | "photos">("revenue");
-  const [selectedEventFilter, setSelectedEventFilter] = useState<string>("all");
+  const [selectedEvents, setSelectedEvents] = useState<string[]>([]);
+  // One selection keeps the single-event behaviour (sub-events etc.); 2+ compares them.
+  const selectedEventFilter = selectedEvents.length === 1 ? selectedEvents[0] : "all";
+  const compareMode = selectedEvents.length >= 2;
   const [unitOverride, setUnitOverride] = useState<"hour" | "day" | null>(null);
   const [seriesMode, setSeriesMode] = useState<"total" | "events">("total");
   const t = TRANSLATIONS[language];
@@ -2508,7 +2729,7 @@ function ConsolidatedDashboard({
         : resolvedGrouping;
   const isHourly =
     effectiveGrouping === "hourly" || effectiveGrouping === "hourlyRange";
-  const eventsMode = seriesMode === "events" && selectedEventFilter === "all";
+  const eventsMode = compareMode || (seriesMode === "events" && selectedEvents.length === 0);
 
   const pickGrouping = (g: "weekly" | "monthly") => {
     setUnitOverride(null);
@@ -2537,6 +2758,22 @@ function ConsolidatedDashboard({
     return map;
   }, [allProfiles]);
 
+  const compareDefs = useMemo(
+    () =>
+      selectedEvents.flatMap((value) => {
+        if (value.startsWith("custom:")) {
+          const evt = customEvents.find((e) => e.id === value.slice("custom:".length));
+          return evt ? [{ id: value, name: evt.name, albumIds: new Set(evt.albumIds) }] : [];
+        }
+        const title = value.replace(/^album:/, "");
+        const ids = Object.values(albumMap)
+          .filter((album) => isAlbumMatch(album.title, title))
+          .map((album) => album.id);
+        return [{ id: value, name: title, albumIds: new Set(ids) }];
+      }),
+    [selectedEvents, customEvents, albumMap],
+  );
+
   const eventsData = useMemo(() => {
     const series: { id: string; name: string }[] = [];
     const points: any[] = [];
@@ -2545,10 +2782,24 @@ function ConsolidatedDashboard({
     const inRange = (d: Date) =>
       matchesDateFilter(d, filterType, selectedYear, customStart, customEnd, timeZone);
 
-    const publishedAlbums = Object.values(albumMap).filter((album) => {
-      const d = new Date(album.publishedAt || album.createdAt);
-      return !isNaN(d.getTime()) && inRange(d);
-    });
+    // Compare mode: one series per selected event, whatever its publication date.
+    // Otherwise: one series per album published inside the date range.
+    const albumToSeries = new Map<string, string[]>();
+    let publishedAlbums: AlbumInsight[];
+    if (compareMode) {
+      compareDefs.forEach((def) =>
+        def.albumIds.forEach((albumId) =>
+          albumToSeries.set(albumId, [...(albumToSeries.get(albumId) || []), def.id]),
+        ),
+      );
+      publishedAlbums = Object.values(albumMap).filter((album) => albumToSeries.has(album.id));
+    } else {
+      publishedAlbums = Object.values(albumMap).filter((album) => {
+        const d = new Date(album.publishedAt || album.createdAt);
+        return !isNaN(d.getTime()) && inRange(d);
+      });
+      publishedAlbums.forEach((album) => albumToSeries.set(album.id, [album.id]));
+    }
     const publishedIds = new Set(publishedAlbums.map((album) => album.id));
 
     const attribute = (sale: Sale): { id: string; ratio: number }[] => {
@@ -2557,7 +2808,9 @@ function ConsolidatedDashboard({
         const counts: Record<string, number> = {};
         photos.forEach((p) => {
           if (publishedIds.has(p.albumId)) {
-            counts[p.albumId] = (counts[p.albumId] || 0) + 1;
+            (albumToSeries.get(p.albumId) || []).forEach((seriesId) => {
+              counts[seriesId] = (counts[seriesId] || 0) + 1;
+            });
           }
         });
         return Object.entries(counts).map(([id, count]) => ({
@@ -2568,7 +2821,7 @@ function ConsolidatedDashboard({
       const match = publishedAlbums.find((album) =>
         isAlbumMatch(sale.album, album.title),
       );
-      return match ? [{ id: match.id, ratio: 1 }] : [];
+      return match ? (albumToSeries.get(match.id) || []).map((id) => ({ id, ratio: 1 })) : [];
     };
 
     const sales: { sale: Sale; date: Date; allocs: { id: string; ratio: number }[] }[] = [];
@@ -2579,6 +2832,7 @@ function ConsolidatedDashboard({
         const date = new Date(sale.date);
         if (isNaN(date.getTime()) || !inRange(date)) return;
         const allocs = attribute(sale);
+        if (compareMode && allocs.length === 0) return;
         allocs.forEach(({ id, ratio }) => {
           revenueById[id] = (revenueById[id] || 0) + sale.grossTotal * ratio;
         });
@@ -2586,12 +2840,19 @@ function ConsolidatedDashboard({
       });
     });
 
-    const topIds = Object.keys(revenueById)
-      .sort((x, y) => revenueById[y] - revenueById[x])
-      .slice(0, MAX_EVENT_LINES);
+    const topIds = compareMode
+      ? compareDefs.map((def) => def.id)
+      : Object.keys(revenueById)
+          .sort((x, y) => revenueById[y] - revenueById[x])
+          .slice(0, MAX_EVENT_LINES);
     const topSet = new Set(topIds);
     topIds.forEach((id) =>
-      series.push({ id, name: albumMap[id]?.title || id }),
+      series.push({
+        id,
+        name: compareMode
+          ? compareDefs.find((def) => def.id === id)?.name || id
+          : albumMap[id]?.title || id,
+      }),
     );
 
     const groups: Record<string, Record<string, any>> = {};
@@ -2616,8 +2877,12 @@ function ConsolidatedDashboard({
       }
       const g = groups[key];
       const photos = sale.photos || 0;
-      g.totalRevenue += sale.grossTotal;
-      g.totalPhotos += photos;
+      // Compare mode totals only count the selected events' share of each sale.
+      const share = compareMode
+        ? Math.min(1, allocs.reduce((sum, a) => sum + a.ratio, 0))
+        : 1;
+      g.totalRevenue += sale.grossTotal * share;
+      g.totalPhotos += photos * share;
       g.totalSales += 1;
 
       let assigned = 0;
@@ -2627,7 +2892,7 @@ function ConsolidatedDashboard({
         g[`ev_${id}_revenue`] += sale.grossTotal * ratio;
         g[`ev_${id}_photos`] += photos * ratio;
       });
-      const rest = Math.max(0, 1 - assigned);
+      const rest = compareMode ? 0 : Math.max(0, 1 - assigned);
       g.others_revenue += sale.grossTotal * rest;
       g.others_photos += photos * rest;
     });
@@ -2654,6 +2919,8 @@ function ConsolidatedDashboard({
     };
   }, [
     eventsMode,
+    compareMode,
+    compareDefs,
     albumMap,
     allProfiles,
     filterType,
@@ -3020,27 +3287,20 @@ function ConsolidatedDashboard({
 
     const albums = Object.values(mergedAlbums).sort((a, b) => b.revenue - a.revenue);
 
-    if (selectedEventFilter === "all") {
+    if (selectedEvents.length === 0) {
       return albums;
     }
 
-    if (selectedEventFilter.startsWith("custom:")) {
-      const eventId = selectedEventFilter.replace("custom:", "");
-      const targetCustomEvent = customEvents.find((event) => event.id === eventId);
-      if (!targetCustomEvent) {
-        return [];
-      }
-
-      return albums.filter((album) => targetCustomEvent.albumIds.includes(album.id));
-    }
-
-    if (selectedEventFilter.startsWith("album:")) {
-      const targetAlbumTitle = selectedEventFilter.replace("album:", "");
-      return albums.filter((album) => isAlbumMatch(album.title, targetAlbumTitle));
-    }
-
-    return albums;
-  }, [allProfiles, selectedEventFilter, customEvents]);
+    return albums.filter((album) =>
+      selectedEvents.some((value) => {
+        if (value.startsWith("custom:")) {
+          const evt = customEvents.find((event) => event.id === value.slice("custom:".length));
+          return !!evt && evt.albumIds.includes(album.id);
+        }
+        return isAlbumMatch(album.title, value.replace(/^album:/, ""));
+      }),
+    );
+  }, [allProfiles, selectedEvents, customEvents]);
 
   const albumPeakDays = useMemo(() => computeAlbumPeakDays(allProfiles, timeZone), [allProfiles, timeZone]);
 
@@ -3122,54 +3382,25 @@ function ConsolidatedDashboard({
                 gap: "8px 10px",
               }}
             >
-              <div
-                className="filter-select-wrap"
-                style={{ flex: "1 1 200px", minWidth: 0, maxWidth: "340px" }}
-              >
-                <Calendar size={14} className="select-icon" />
-                <select
-                  value={selectedEventFilter}
-                  onChange={(e) => setSelectedEventFilter(e.target.value)}
-                  aria-label={
-                    language === "es"
-                      ? "Filtrar por evento o álbum"
-                      : "Filter by event or album"
-                  }
-                >
-                  <option value="all">
-                    {language === "es" ? "Todos los eventos" : "All Events"}
-                  </option>
-
-                  {customEvents.length > 0 && (
-                    <optgroup
-                      label={
-                        language === "es"
-                          ? "Eventos Agrupados"
-                          : "Grouped Events"
-                      }
-                    >
-                      {customEvents.map((evt) => (
-                        <option
-                          key={`custom:${evt.id}`}
-                          value={`custom:${evt.id}`}
-                        >
-                          {evt.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-
-                  {allAlbumTitles.length > 0 && (
-                    <optgroup label={language === "es" ? "Álbumes" : "Albums"}>
-                      {allAlbumTitles.map((title) => (
-                        <option key={`album:${title}`} value={`album:${title}`}>
-                          {title}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                </select>
-              </div>
+              <EventMultiSelect
+                value={selectedEvents}
+                onChange={setSelectedEvents}
+                language={language}
+                groups={[
+                  ...(customEvents.length > 0
+                    ? [
+                        {
+                          label: language === "es" ? "Eventos Agrupados" : "Grouped Events",
+                          options: customEvents.map((evt) => ({ value: `custom:${evt.id}`, label: evt.name })),
+                        },
+                      ]
+                    : []),
+                  {
+                    label: language === "es" ? "Álbumes" : "Albums",
+                    options: allAlbumTitles.map((title) => ({ value: `album:${title}`, label: title })),
+                  },
+                ]}
+              />
 
               <SegmentedToggle
                 value={metric}
@@ -3195,7 +3426,7 @@ function ConsolidatedDashboard({
                   { value: "day", label: language === "es" ? "Días" : "Days" },
                 ]}
               />
-              {selectedEventFilter === "all" && (
+              {selectedEvents.length === 0 && (
                 <SegmentedToggle
                   value={seriesMode}
                   onChange={(v) => setSeriesMode(v as "total" | "events")}
