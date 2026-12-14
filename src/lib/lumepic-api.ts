@@ -706,7 +706,7 @@ function buildTrend(sales: Sale[]): SalesPoint[] {
     const key = date.toISOString().split("T")[0];
     let current = groups.get(key);
     if (!current) {
-      const label = date.toLocaleDateString("en-US", { month: "short", day: "2-digit" });
+      const label = date.toLocaleDateString("en-US", { month: "short", day: "2-digit", timeZone: "UTC" });
       current = { label, sales: 0, revenue: 0 };
       groups.set(key, current);
     }
@@ -974,7 +974,7 @@ function buildConsolidatedTrend(profiles: DashboardSummary[]): ConsolidatedPoint
       
       let current = groups.get(key);
       if (!current) {
-        const label = date.toLocaleDateString("en-US", { month: "short", day: "2-digit" });
+        const label = date.toLocaleDateString("en-US", { month: "short", day: "2-digit", timeZone: "UTC" });
         current = {
           label,
           totalRevenue: 0,

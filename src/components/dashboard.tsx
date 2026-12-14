@@ -1066,11 +1066,18 @@ function formatDateOnly(date: string, lang: Language = "en") {
   }
 }
 
-function toLocalYYYYMMDD(date: Date): string {
-  const yyyy = date.getFullYear();
-  const mm = String(date.getMonth() + 1).padStart(2, "0");
-  const dd = String(date.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
+// UTC matches Lumepic's own dashboard; local uses the browser's timezone.
+type TimeZoneMode = "utc" | "local";
+
+function tzParts(date: Date, tz: TimeZoneMode) {
+  return tz === "utc"
+    ? { y: date.getUTCFullYear(), m: date.getUTCMonth(), d: date.getUTCDate(), h: date.getUTCHours(), dow: date.getUTCDay() }
+    : { y: date.getFullYear(), m: date.getMonth(), d: date.getDate(), h: date.getHours(), dow: date.getDay() };
+}
+
+function tzDayKey(date: Date, tz: TimeZoneMode): string {
+  const { y, m, d } = tzParts(date, tz);
+  return `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 }
 
 type ChartGrouping = "hourly" | "hourlyRange" | "daily" | "weekly" | "monthly";
@@ -1138,25 +1145,29 @@ function matchesDateFilter(
   selectedYear: number,
   customStart: string,
   customEnd: string,
+  tz: TimeZoneMode,
 ): boolean {
   const now = new Date();
+  const utc = tz === "utc";
   if (filterType === "7d" || filterType === "15d") {
-    const from = new Date();
-    from.setDate(now.getDate() - (filterType === "7d" ? 7 : 15));
-    from.setHours(0, 0, 0, 0);
+    const days = filterType === "7d" ? 7 : 15;
+    const from = utc
+      ? new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - days))
+      : new Date(now.getFullYear(), now.getMonth(), now.getDate() - days);
     return saleDate >= from;
   }
   if (filterType === "ytd") {
-    return saleDate >= new Date(now.getFullYear(), 0, 1);
+    return saleDate >= (utc ? new Date(Date.UTC(now.getUTCFullYear(), 0, 1)) : new Date(now.getFullYear(), 0, 1));
   }
   if (filterType === "year") {
-    return saleDate.getFullYear() === selectedYear;
+    return tzParts(saleDate, tz).y === selectedYear;
   }
   if (filterType === "custom") {
-    if (customStart && saleDate < new Date(customStart + "T00:00:00")) {
+    const suffix = utc ? "Z" : "";
+    if (customStart && saleDate < new Date(`${customStart}T00:00:00${suffix}`)) {
       return false;
     }
-    if (customEnd && saleDate > new Date(customEnd + "T23:59:59")) {
+    if (customEnd && saleDate > new Date(`${customEnd}T23:59:59${utc ? ".999Z" : ""}`)) {
       return false;
     }
   }
@@ -1183,50 +1194,56 @@ function getGroupingKeyAndLabel(
   date: Date,
   grouping: ChartGrouping,
   language: Language,
+  tz: TimeZoneMode,
 ): { key: string; label: string } {
+  const locale = language === "es" ? "es-AR" : "en-US";
+  const zone = tz === "utc" ? "UTC" : undefined;
+  const { y, m, d, h, dow } = tzParts(date, tz);
+  const hh = String(h).padStart(2, "0");
+
   if (grouping === "hourly") {
-    const hh = String(date.getHours()).padStart(2, "0");
-    return { key: `${toLocalYYYYMMDD(date)}T${hh}`, label: `${hh}:00` };
+    return { key: `${tzDayKey(date, tz)}T${hh}`, label: `${hh}:00` };
   }
 
   if (grouping === "hourlyRange") {
-    const hh = String(date.getHours()).padStart(2, "0");
-    const day = date.toLocaleDateString(language === "es" ? "es-AR" : "en-US", {
+    const day = date.toLocaleDateString(locale, {
       month: "short",
       day: "2-digit",
+      timeZone: zone,
     });
-    return { key: `${toLocalYYYYMMDD(date)}T${hh}`, label: `${day} ${hh}:00` };
+    return { key: `${tzDayKey(date, tz)}T${hh}`, label: `${day} ${hh}:00` };
   }
 
   if (grouping === "weekly") {
-    const startOfWeek = new Date(date);
-    const day = startOfWeek.getDay();
-    const diff = startOfWeek.getDate() - day + (day === 0 ? -6 : 1);
-    startOfWeek.setDate(diff);
-
-    const key = toLocalYYYYMMDD(startOfWeek);
-    const label =
-      language === "es"
-        ? `Sem. del ${startOfWeek.toLocaleDateString("es-AR", { month: "short", day: "2-digit" })}`
-        : `Wk of ${startOfWeek.toLocaleDateString("en-US", { month: "short", day: "2-digit" })}`;
-    return { key, label };
+    // Monday of the week, as a calendar day (built at UTC midnight, labelled in UTC).
+    const startOfWeek = new Date(Date.UTC(y, m, d - dow + (dow === 0 ? -6 : 1)));
+    const key = startOfWeek.toISOString().slice(0, 10);
+    const dayLabel = startOfWeek.toLocaleDateString(locale, {
+      month: "short",
+      day: "2-digit",
+      timeZone: "UTC",
+    });
+    return { key, label: language === "es" ? `Sem. del ${dayLabel}` : `Wk of ${dayLabel}` };
   }
 
   if (grouping === "monthly") {
-    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
-    const label = date.toLocaleDateString(
-      language === "es" ? "es-AR" : "en-US",
-      { month: "short", year: "numeric" },
-    );
+    const key = `${y}-${String(m + 1).padStart(2, "0")}`;
+    const label = date.toLocaleDateString(locale, {
+      month: "short",
+      year: "numeric",
+      timeZone: zone,
+    });
     return { key, label };
   }
 
-  const key = toLocalYYYYMMDD(date);
-  const label = date.toLocaleDateString(language === "es" ? "es-AR" : "en-US", {
-    month: "short",
-    day: "2-digit",
-  });
-  return { key, label };
+  return {
+    key: tzDayKey(date, tz),
+    label: date.toLocaleDateString(locale, {
+      month: "short",
+      day: "2-digit",
+      timeZone: zone,
+    }),
+  };
 }
 
 function csvEscape(value: string | number | boolean) {
@@ -2450,6 +2467,8 @@ function ConsolidatedDashboard({
   resolvedGrouping,
   setChartGrouping,
   isLargeRange,
+  timeZone,
+  setTimeZone,
 }: {
   consolidated: ConsolidatedSummary;
   trendData: ConsolidatedPoint[];
@@ -2468,9 +2487,10 @@ function ConsolidatedDashboard({
   resolvedGrouping: ChartGrouping;
   setChartGrouping: (val: "daily" | "weekly" | "monthly") => void;
   isLargeRange: boolean;
+  timeZone: TimeZoneMode;
+  setTimeZone: (val: TimeZoneMode) => void;
 }) {
   const [metric, setMetric] = useState<"revenue" | "photos">("revenue");
-  const [peakTz, setPeakTz] = useState<PeakTimezone>("utc");
   const [selectedEventFilter, setSelectedEventFilter] = useState<string>("all");
   const [unitOverride, setUnitOverride] = useState<"hour" | "day" | null>(null);
   const [seriesMode, setSeriesMode] = useState<"total" | "events">("total");
@@ -2521,7 +2541,7 @@ function ConsolidatedDashboard({
     if (!eventsMode) return { points, series };
 
     const inRange = (d: Date) =>
-      matchesDateFilter(d, filterType, selectedYear, customStart, customEnd);
+      matchesDateFilter(d, filterType, selectedYear, customStart, customEnd, timeZone);
 
     const publishedAlbums = Object.values(albumMap).filter((album) => {
       const d = new Date(album.publishedAt || album.createdAt);
@@ -2577,8 +2597,7 @@ function ConsolidatedDashboard({
       const { key, label } = getGroupingKeyAndLabel(
         date,
         effectiveGrouping,
-        language,
-      );
+        language, timeZone);
       if (!groups[key]) {
         groups[key] = {
           label,
@@ -2641,43 +2660,12 @@ function ConsolidatedDashboard({
     customEnd,
     effectiveGrouping,
     language,
+    timeZone,
   ]);
 
   const filteredChartData = useMemo(() => {
-    const now = new Date();
-    const matchesFilter = (saleDate: Date) => {
-      if (filterType === "7d") {
-        const sevenDaysAgo = new Date();
-        sevenDaysAgo.setDate(now.getDate() - 7);
-        sevenDaysAgo.setHours(0, 0, 0, 0);
-        return saleDate >= sevenDaysAgo;
-      }
-      if (filterType === "15d") {
-        const fifteenDaysAgo = new Date();
-        fifteenDaysAgo.setDate(now.getDate() - 15);
-        fifteenDaysAgo.setHours(0, 0, 0, 0);
-        return saleDate >= fifteenDaysAgo;
-      }
-      if (filterType === "ytd") {
-        const startOfYear = new Date(now.getFullYear(), 0, 1);
-        return saleDate >= startOfYear;
-      }
-      if (filterType === "year") {
-        return saleDate.getFullYear() === selectedYear;
-      }
-      if (filterType === "custom") {
-        if (customStart) {
-          const start = new Date(customStart + "T00:00:00");
-          if (saleDate < start) return false;
-        }
-        if (customEnd) {
-          const end = new Date(customEnd + "T23:59:59");
-          if (saleDate > end) return false;
-        }
-        return true;
-      }
-      return true;
-    };
+    const matchesFilter = (saleDate: Date) =>
+      matchesDateFilter(saleDate, filterType, selectedYear, customStart, customEnd, timeZone);
 
     if (eventsMode) return eventsData.points;
 
@@ -2738,8 +2726,7 @@ function ConsolidatedDashboard({
         const { key, label } = getGroupingKeyAndLabel(
           saleDate,
           effectiveGrouping,
-          language,
-        );
+          language, timeZone);
         if (!groups[key]) {
           groups[key] = {
             date: saleDate,
@@ -2868,6 +2855,7 @@ function ConsolidatedDashboard({
     albumMap,
     effectiveGrouping,
     language,
+    timeZone,
   ]);
 
   const chartLines = useMemo(() => {
@@ -3052,7 +3040,7 @@ function ConsolidatedDashboard({
     return albums;
   }, [allProfiles, selectedEventFilter, customEvents]);
 
-  const albumPeakDays = useMemo(() => computeAlbumPeakDays(allProfiles, peakTz), [allProfiles, peakTz]);
+  const albumPeakDays = useMemo(() => computeAlbumPeakDays(allProfiles, timeZone), [allProfiles, timeZone]);
 
   const exportSalesByEventCsv = () => {
     const es = language === "es";
@@ -3207,6 +3195,14 @@ function ConsolidatedDashboard({
                   {language === "es" ? "Fotos" : "Photos"}
                 </button>
               </div>
+              <SegmentedToggle
+                value={timeZone}
+                onChange={(v) => setTimeZone(v as TimeZoneMode)}
+                options={[
+                  { value: "utc", label: "UTC" },
+                  { value: "local", label: language === "es" ? "Hora local" : "Local time" },
+                ]}
+              />
               <SegmentedToggle
                 value={isHourly ? "hour" : effectiveGrouping === "daily" ? "day" : ""}
                 onChange={(v) => setUnitOverride(v as "hour" | "day")}
@@ -3545,8 +3541,8 @@ function ConsolidatedDashboard({
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
               <SegmentedToggle
-                value={peakTz}
-                onChange={(v) => setPeakTz(v as PeakTimezone)}
+                value={timeZone}
+                onChange={(v) => setTimeZone(v as TimeZoneMode)}
                 options={[
                   { value: "utc", label: "UTC" },
                   { value: "local", label: language === "es" ? "Hora local" : "Local time" },
@@ -3695,13 +3691,8 @@ const COHORT_MONTHS = 12;
 
 type AlbumPeakDay = { day: string; orders: number; photos: number; net: number; offsetDays: number | null };
 
-type PeakTimezone = "utc" | "local";
-
-// UTC matches Lumepic's own dashboard; local uses the browser's timezone.
-function dayKey(time: number, tz: PeakTimezone) {
-  if (tz === "utc") return new Date(time).toISOString().slice(0, 10);
-  const d = new Date(time);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+function dayKey(time: number, tz: TimeZoneMode) {
+  return tzDayKey(new Date(time), tz);
 }
 
 function dayKeyToTime(day: string) {
@@ -3719,7 +3710,7 @@ function formatPeakDay(day: string, language: Language) {
 
 // Best day (highest net, ties by orders) per album, with its offset from the
 // album's event date. Same sale-to-album attribution as the cohort table.
-function computeAlbumPeakDays(allProfiles: DashboardSummary[], tz: PeakTimezone) {
+function computeAlbumPeakDays(allProfiles: DashboardSummary[], tz: TimeZoneMode) {
   const albumDates = new Map<string, string>();
   const days = new Map<string, Map<string, { orders: number; photos: number; net: number }>>();
   const add = (albumId: string, day: string, photos: number, net: number) => {
@@ -19248,6 +19239,7 @@ export function Dashboard() {
   const [selectedYear, setSelectedYear] = useState<number>(2026);
   const [customStart, setCustomStart] = useState<string>("");
   const [customEnd, setCustomEnd] = useState<string>("");
+  const [timeZone, setTimeZone] = useState<TimeZoneMode>("utc");
   const [chartGrouping, setChartGrouping] = useState<
     "daily" | "weekly" | "monthly"
   >("monthly");
@@ -19311,7 +19303,7 @@ export function Dashboard() {
     dashboard.profiles.forEach((profile) => {
       profile.sales.forEach((sale) => {
         if (sale.date) {
-          const year = new Date(sale.date).getFullYear();
+          const year = tzParts(new Date(sale.date), timeZone).y;
           if (!isNaN(year)) {
             years.add(year);
           }
@@ -19322,7 +19314,9 @@ export function Dashboard() {
       years.add(new Date().getFullYear());
     }
     return Array.from(years).sort((a, b) => b - a);
-  }, [dashboard]);
+  }, [dashboard,
+    timeZone,
+  ]);
 
   useEffect(() => {
     if (availableYears.length > 0 && !availableYears.includes(selectedYear)) {
@@ -19398,40 +19392,8 @@ export function Dashboard() {
   const filteredConsolidatedTrend = useMemo(() => {
     if (!dashboard) return [];
 
-    const now = new Date();
-    const matchesFilter = (saleDate: Date) => {
-      if (filterType === "7d") {
-        const sevenDaysAgo = new Date();
-        sevenDaysAgo.setDate(now.getDate() - 7);
-        sevenDaysAgo.setHours(0, 0, 0, 0);
-        return saleDate >= sevenDaysAgo;
-      }
-      if (filterType === "15d") {
-        const fifteenDaysAgo = new Date();
-        fifteenDaysAgo.setDate(now.getDate() - 15);
-        fifteenDaysAgo.setHours(0, 0, 0, 0);
-        return saleDate >= fifteenDaysAgo;
-      }
-      if (filterType === "ytd") {
-        const startOfYear = new Date(now.getFullYear(), 0, 1);
-        return saleDate >= startOfYear;
-      }
-      if (filterType === "year") {
-        return saleDate.getFullYear() === selectedYear;
-      }
-      if (filterType === "custom") {
-        if (customStart) {
-          const start = new Date(customStart + "T00:00:00");
-          if (saleDate < start) return false;
-        }
-        if (customEnd) {
-          const end = new Date(customEnd + "T23:59:59");
-          if (saleDate > end) return false;
-        }
-        return true;
-      }
-      return true;
-    };
+    const matchesFilter = (saleDate: Date) =>
+      matchesDateFilter(saleDate, filterType, selectedYear, customStart, customEnd, timeZone);
 
     const groups: Record<
       string,
@@ -19455,8 +19417,7 @@ export function Dashboard() {
         const { key, label } = getGroupingKeyAndLabel(
           saleDate,
           resolvedGrouping,
-          language,
-        );
+          language, timeZone);
         if (!groups[key]) {
           groups[key] = {
             date: saleDate,
@@ -19508,45 +19469,14 @@ export function Dashboard() {
     customEnd,
     resolvedGrouping,
     language,
+    timeZone,
   ]);
 
   const filteredProfileTrend = useMemo(() => {
     if (!dashboard || !activeProfile) return [];
 
-    const now = new Date();
-    const matchesFilter = (saleDate: Date) => {
-      if (filterType === "7d") {
-        const sevenDaysAgo = new Date();
-        sevenDaysAgo.setDate(now.getDate() - 7);
-        sevenDaysAgo.setHours(0, 0, 0, 0);
-        return saleDate >= sevenDaysAgo;
-      }
-      if (filterType === "15d") {
-        const fifteenDaysAgo = new Date();
-        fifteenDaysAgo.setDate(now.getDate() - 15);
-        fifteenDaysAgo.setHours(0, 0, 0, 0);
-        return saleDate >= fifteenDaysAgo;
-      }
-      if (filterType === "ytd") {
-        const startOfYear = new Date(now.getFullYear(), 0, 1);
-        return saleDate >= startOfYear;
-      }
-      if (filterType === "year") {
-        return saleDate.getFullYear() === selectedYear;
-      }
-      if (filterType === "custom") {
-        if (customStart) {
-          const start = new Date(customStart + "T00:00:00");
-          if (saleDate < start) return false;
-        }
-        if (customEnd) {
-          const end = new Date(customEnd + "T23:59:59");
-          if (saleDate > end) return false;
-        }
-        return true;
-      }
-      return true;
-    };
+    const matchesFilter = (saleDate: Date) =>
+      matchesDateFilter(saleDate, filterType, selectedYear, customStart, customEnd, timeZone);
 
     const groups: Record<
       string,
@@ -19568,8 +19498,7 @@ export function Dashboard() {
       const { key, label } = getGroupingKeyAndLabel(
         saleDate,
         resolvedGrouping,
-        language,
-      );
+        language, timeZone);
       if (!groups[key]) {
         groups[key] = {
           date: saleDate,
@@ -19603,6 +19532,7 @@ export function Dashboard() {
     customEnd,
     resolvedGrouping,
     language,
+    timeZone,
   ]);
 
   const clients = useMemo(() => {
@@ -20489,6 +20419,8 @@ export function Dashboard() {
               resolvedGrouping={resolvedGrouping}
               setChartGrouping={setChartGrouping}
               isLargeRange={isLargeRange}
+              timeZone={timeZone}
+              setTimeZone={setTimeZone}
             />
           ) : activeProfile ? (
             <ProfileDashboard
