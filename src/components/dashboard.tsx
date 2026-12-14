@@ -1106,10 +1106,11 @@ function SegmentedToggle({
   return (
     <div
       style={{
-        display: "flex",
-        gap: "4px",
+        display: "inline-flex",
+        flexShrink: 0,
+        gap: "2px",
         background: "var(--paper-2)",
-        padding: "4px",
+        padding: "3px",
         borderRadius: "999px",
         border: "1px solid var(--line)",
       }}
@@ -1120,14 +1121,15 @@ function SegmentedToggle({
           type="button"
           className={`filter-pill ${value === option.value ? "active" : ""}`}
           style={{
-            height: "28px",
-            padding: "0 12px",
+            height: "26px",
+            padding: "0 11px",
             border: "none",
             borderRadius: "999px",
             background: value === option.value ? "var(--ink)" : "transparent",
             color: value === option.value ? "var(--white)" : "var(--ink)",
-            fontSize: "0.78rem",
+            fontSize: "0.76rem",
             fontWeight: "600",
+            whiteSpace: "nowrap",
             cursor: "pointer",
           }}
           onClick={() => onChange(option.value)}
@@ -2578,7 +2580,7 @@ function ConsolidatedDashboard({
         if (isNaN(date.getTime()) || !inRange(date)) return;
         const allocs = attribute(sale);
         allocs.forEach(({ id, ratio }) => {
-          revenueById[id] = (revenueById[id] || 0) + sale.total * ratio;
+          revenueById[id] = (revenueById[id] || 0) + sale.grossTotal * ratio;
         });
         sales.push({ sale, date, allocs });
       });
@@ -2614,7 +2616,7 @@ function ConsolidatedDashboard({
       }
       const g = groups[key];
       const photos = sale.photos || 0;
-      g.totalRevenue += sale.total;
+      g.totalRevenue += sale.grossTotal;
       g.totalPhotos += photos;
       g.totalSales += 1;
 
@@ -2622,11 +2624,11 @@ function ConsolidatedDashboard({
       allocs.forEach(({ id, ratio }) => {
         if (!topSet.has(id)) return;
         assigned += ratio;
-        g[`ev_${id}_revenue`] += sale.total * ratio;
+        g[`ev_${id}_revenue`] += sale.grossTotal * ratio;
         g[`ev_${id}_photos`] += photos * ratio;
       });
       const rest = Math.max(0, 1 - assigned);
-      g.others_revenue += sale.total * rest;
+      g.others_revenue += sale.grossTotal * rest;
       g.others_photos += photos * rest;
     });
 
@@ -2751,7 +2753,7 @@ function ConsolidatedDashboard({
           }
         }
 
-        groups[key].totalRevenue += sale.total;
+        groups[key].totalRevenue += sale.grossTotal;
         groups[key].totalPhotos += sale.photos || 0;
         groups[key].totalSales += 1;
 
@@ -2778,7 +2780,7 @@ function ConsolidatedDashboard({
             Object.entries(allocations).forEach(([subId, count]) => {
               const ratio = count / totalPhotos;
               groups[key][`${subId}_revenue`] =
-                (groups[key][`${subId}_revenue`] || 0) + sale.total * ratio;
+                (groups[key][`${subId}_revenue`] || 0) + sale.grossTotal * ratio;
               groups[key][`${subId}_photos`] =
                 (groups[key][`${subId}_photos`] || 0) +
                 (sale.photos || 0) * ratio;
@@ -2787,20 +2789,20 @@ function ConsolidatedDashboard({
             if (unclassifiedCount > 0) {
               const ratio = unclassifiedCount / totalPhotos;
               groups[key][`unclassified_revenue`] =
-                (groups[key][`unclassified_revenue`] || 0) + sale.total * ratio;
+                (groups[key][`unclassified_revenue`] || 0) + sale.grossTotal * ratio;
               groups[key][`unclassified_photos`] =
                 (groups[key][`unclassified_photos`] || 0) +
                 (sale.photos || 0) * ratio;
             }
           } else {
             groups[key][`unclassified_revenue`] =
-              (groups[key][`unclassified_revenue`] || 0) + sale.total;
+              (groups[key][`unclassified_revenue`] || 0) + sale.grossTotal;
             groups[key][`unclassified_photos`] =
               (groups[key][`unclassified_photos`] || 0) + (sale.photos || 0);
           }
         } else {
           groups[key][`${profile.id}_revenue`] =
-            (groups[key][`${profile.id}_revenue`] || 0) + sale.total;
+            (groups[key][`${profile.id}_revenue`] || 0) + sale.grossTotal;
           groups[key][`${profile.id}_photos`] =
             (groups[key][`${profile.id}_photos`] || 0) + (sale.photos || 0);
         }
@@ -3089,20 +3091,41 @@ function ConsolidatedDashboard({
           <div
             style={{
               display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
+              flexDirection: "column",
+              gap: "14px",
             }}
           >
-            <div>
-              <h2>{t.consolidatedSales}</h2>
-              <p>
-                {language === "es"
-                  ? `Comparación de ${metric === "revenue" ? "ingresos netos" : "cantidad de fotos vendidas"} por periodo.`
-                  : `Comparison of ${metric === "revenue" ? "net revenue" : "quantity of sold photos"} by period.`}
-              </p>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "flex-start",
+                gap: "12px",
+              }}
+            >
+              <div>
+                <h2>{t.consolidatedSales}</h2>
+                <p>
+                  {language === "es"
+                    ? `Comparación de ${metric === "revenue" ? "ingresos netos" : "cantidad de fotos vendidas"} por periodo.`
+                    : `Comparison of ${metric === "revenue" ? "net revenue" : "quantity of sold photos"} by period.`}
+                </p>
+              </div>
+              <TrendingUp size={21} />
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-              <div className="filter-select-wrap">
+            <div
+              className="chart-toolbar"
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: "8px 10px",
+              }}
+            >
+              <div
+                className="filter-select-wrap"
+                style={{ flex: "1 1 200px", minWidth: 0, maxWidth: "340px" }}
+              >
                 <Calendar size={14} className="select-icon" />
                 <select
                   value={selectedEventFilter}
@@ -3148,53 +3171,14 @@ function ConsolidatedDashboard({
                 </select>
               </div>
 
-              <div
-                style={{
-                  display: "flex",
-                  gap: "4px",
-                  background: "var(--paper-2)",
-                  padding: "4px",
-                  borderRadius: "999px",
-                  border: "1px solid var(--line)",
-                }}
-              >
-                <button
-                  className={`filter-pill ${metric === "revenue" ? "active" : ""}`}
-                  style={{
-                    height: "28px",
-                    padding: "0 12px",
-                    border: "none",
-                    borderRadius: "999px",
-                    background:
-                      metric === "revenue" ? "var(--ink)" : "transparent",
-                    color: metric === "revenue" ? "var(--white)" : "var(--ink)",
-                    fontSize: "0.78rem",
-                    fontWeight: "600",
-                    cursor: "pointer",
-                  }}
-                  onClick={() => setMetric("revenue")}
-                >
-                  {language === "es" ? "Precio" : "Price"}
-                </button>
-                <button
-                  className={`filter-pill ${metric === "photos" ? "active" : ""}`}
-                  style={{
-                    height: "28px",
-                    padding: "0 12px",
-                    border: "none",
-                    borderRadius: "999px",
-                    background:
-                      metric === "photos" ? "var(--ink)" : "transparent",
-                    color: metric === "photos" ? "var(--white)" : "var(--ink)",
-                    fontSize: "0.78rem",
-                    fontWeight: "600",
-                    cursor: "pointer",
-                  }}
-                  onClick={() => setMetric("photos")}
-                >
-                  {language === "es" ? "Fotos" : "Photos"}
-                </button>
-              </div>
+              <SegmentedToggle
+                value={metric}
+                onChange={(v) => setMetric(v as "revenue" | "photos")}
+                options={[
+                  { value: "revenue", label: language === "es" ? "Precio" : "Price" },
+                  { value: "photos", label: language === "es" ? "Fotos" : "Photos" },
+                ]}
+              />
               <SegmentedToggle
                 value={timeZone}
                 onChange={(v) => setTimeZone(v as TimeZoneMode)}
@@ -3227,7 +3211,6 @@ function ConsolidatedDashboard({
                   ]}
                 />
               )}
-              <TrendingUp size={21} />
             </div>
           </div>
 
@@ -19432,11 +19415,11 @@ export function Dashboard() {
           });
         }
 
-        groups[key].totalRevenue += sale.total;
+        groups[key].totalRevenue += sale.grossTotal;
         groups[key].totalPhotos += sale.photos || 0;
         groups[key].totalSales += 1;
         groups[key][`${profile.id}_revenue`] =
-          (groups[key][`${profile.id}_revenue`] || 0) + sale.total;
+          (groups[key][`${profile.id}_revenue`] || 0) + sale.grossTotal;
         groups[key][`${profile.id}_photos`] =
           (groups[key][`${profile.id}_photos`] || 0) + (sale.photos || 0);
       });
@@ -19510,7 +19493,7 @@ export function Dashboard() {
       }
 
       groups[key].sales += 1;
-      groups[key].revenue += sale.total;
+      groups[key].revenue += sale.grossTotal;
       groups[key].photos += sale.photos || 0;
     });
 
