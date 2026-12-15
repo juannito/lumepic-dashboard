@@ -3147,7 +3147,7 @@ function ConsolidatedDashboard({
       lines.push({
         dataKey: metric === "revenue" ? "totalRevenue" : "totalPhotos",
         name: "Total",
-        color: "var(--ink, #000000)",
+        color: "rgba(156, 163, 175, 0.45)",
         strokeWidth: 2,
       });
       return lines;
@@ -3843,9 +3843,24 @@ function ConsolidatedDashboard({
                       data-label={language === "es" ? "PICO" : "PEAK"}
                       title={peakDayTitle(albumPeakDays.get(album.id), language)}
                     >
+                      <span style={{ display: "inline-flex", flexDirection: "column", alignItems: "center" }}>
                       {albumPeakDays.has(album.id)
                         ? money.format(albumPeakDays.get(album.id)!.net)
                         : "—"}
+                      {albumPeakDays.get(album.id)?.offsetDays != null && (
+                        <small
+                          style={{
+                            display: "block",
+                            fontSize: 10,
+                            lineHeight: 1.2,
+                            opacity: 0.6,
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {peakOffsetLabel(albumPeakDays.get(album.id)!.offsetDays, language)}
+                        </small>
+                      )}
+                      </span>
                     </td>
                     <td data-label="ORDERS">{album.sales}</td>
                     <td data-label="PUBLISHED">
@@ -3983,6 +3998,19 @@ function computeAlbumPeakDays(allProfiles: DashboardSummary[], tz: TimeZoneMode)
     peaks.set(albumId, { ...(best as { day: string; orders: number; photos: number; net: number }), offsetDays });
   });
   return peaks;
+}
+
+function peakOffsetLabel(offsetDays: number | null, language: Language) {
+  if (offsetDays === null) return "";
+  const es = language === "es";
+  if (offsetDays === 0) return es ? "Mismo día" : "Same day";
+  if (offsetDays < 0) return es ? `${-offsetDays}d antes` : `${-offsetDays}d before`;
+  if (es) return `${offsetDays}º día`;
+  const mod100 = offsetDays % 100;
+  const mod10 = offsetDays % 10;
+  const suffix =
+    mod100 >= 11 && mod100 <= 13 ? "th" : mod10 === 1 ? "st" : mod10 === 2 ? "nd" : mod10 === 3 ? "rd" : "th";
+  return `${offsetDays}${suffix} day`;
 }
 
 function peakDayTitle(peak: AlbumPeakDay | undefined, language: Language) {
