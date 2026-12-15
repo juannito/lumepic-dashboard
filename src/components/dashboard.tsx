@@ -9,6 +9,7 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
   CircleDollarSign,
   Coins,
   Clock,
@@ -1066,11 +1067,18 @@ function formatDateOnly(date: string, lang: Language = "en") {
   }
 }
 
-function toLocalYYYYMMDD(date: Date): string {
-  const yyyy = date.getFullYear();
-  const mm = String(date.getMonth() + 1).padStart(2, "0");
-  const dd = String(date.getDate()).padStart(2, "0");
-  return `${yyyy}-${mm}-${dd}`;
+// UTC matches Lumepic's own dashboard; local uses the browser's timezone.
+type TimeZoneMode = "utc" | "local";
+
+function tzParts(date: Date, tz: TimeZoneMode) {
+  return tz === "utc"
+    ? { y: date.getUTCFullYear(), m: date.getUTCMonth(), d: date.getUTCDate(), h: date.getUTCHours(), dow: date.getUTCDay() }
+    : { y: date.getFullYear(), m: date.getMonth(), d: date.getDate(), h: date.getHours(), dow: date.getDay() };
+}
+
+function tzDayKey(date: Date, tz: TimeZoneMode): string {
+  const { y, m, d } = tzParts(date, tz);
+  return `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 }
 
 type ChartGrouping = "hourly" | "hourlyRange" | "daily" | "weekly" | "monthly";
@@ -1099,10 +1107,11 @@ function SegmentedToggle({
   return (
     <div
       style={{
-        display: "flex",
-        gap: "4px",
+        display: "inline-flex",
+        flexShrink: 0,
+        gap: "2px",
         background: "var(--paper-2)",
-        padding: "4px",
+        padding: "3px",
         borderRadius: "999px",
         border: "1px solid var(--line)",
       }}
@@ -1113,14 +1122,15 @@ function SegmentedToggle({
           type="button"
           className={`filter-pill ${value === option.value ? "active" : ""}`}
           style={{
-            height: "28px",
-            padding: "0 12px",
+            height: "26px",
+            padding: "0 11px",
             border: "none",
             borderRadius: "999px",
             background: value === option.value ? "var(--ink)" : "transparent",
             color: value === option.value ? "var(--white)" : "var(--ink)",
-            fontSize: "0.78rem",
+            fontSize: "0.76rem",
             fontWeight: "600",
+            whiteSpace: "nowrap",
             cursor: "pointer",
           }}
           onClick={() => onChange(option.value)}
@@ -1132,31 +1142,252 @@ function SegmentedToggle({
   );
 }
 
+type EventOptionGroup = { label: string; options: { value: string; label: string }[] };
+const MAX_COMPARED_EVENTS = MAX_EVENT_LINES;
+
+// Searchable multi-select for events/albums. 0 selected = all events, 1 = that
+// event, 2+ = compare them as separate lines.
+function EventMultiSelect({
+  value,
+  onChange,
+  groups,
+  language,
+}: {
+  value: string[];
+  onChange: (next: string[]) => void;
+  groups: EventOptionGroup[];
+  language: Language;
+}) {
+  const es = language === "es";
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const labelOf = (v: string) => {
+    for (const group of groups) {
+      const found = group.options.find((o) => o.value === v);
+      if (found) return found.label;
+    }
+    return v;
+  };
+  const summary =
+    value.length === 0
+      ? es ? "Todos los eventos" : "All Events"
+      : value.length === 1
+        ? labelOf(value[0])
+        : es ? `${value.length} eventos` : `${value.length} events`;
+  const needle = query.trim().toLowerCase();
+  const atLimit = value.length >= MAX_COMPARED_EVENTS;
+  const toggle = (v: string) =>
+    onChange(value.includes(v) ? value.filter((x) => x !== v) : [...value, v]);
+
+  return (
+    <div ref={rootRef} style={{ position: "relative", flex: "1 1 200px", minWidth: 0, maxWidth: "340px" }}>
+      <button
+        type="button"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        style={{
+          width: "100%",
+          height: "36px",
+          display: "flex",
+          alignItems: "center",
+          gap: "8px",
+          padding: "0 12px",
+          border: "1px solid var(--line)",
+          borderRadius: "999px",
+          background: "var(--paper-2)",
+          color: "var(--ink)",
+          fontSize: "0.82rem",
+          fontWeight: 600,
+          cursor: "pointer",
+        }}
+      >
+        <Calendar size={14} style={{ flexShrink: 0 }} />
+        <span style={{ flex: 1, minWidth: 0, textAlign: "left", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          {summary}
+        </span>
+        <ChevronDown size={14} style={{ flexShrink: 0, opacity: 0.6 }} />
+      </button>
+      {open && (
+        <div
+          role="listbox"
+          aria-multiselectable="true"
+          style={{
+            position: "absolute",
+            top: "calc(100% + 6px)",
+            left: 0,
+            zIndex: 30,
+            width: "max(100%, 280px)",
+            maxHeight: "340px",
+            display: "flex",
+            flexDirection: "column",
+            background: "var(--white, #fff)",
+            border: "1px solid var(--line)",
+            borderRadius: "14px",
+            boxShadow: "0 12px 32px rgba(0,0,0,0.14)",
+            overflow: "hidden",
+          }}
+        >
+          <div style={{ padding: "8px", borderBottom: "1px solid var(--line-soft)" }}>
+            <input
+              autoFocus
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={es ? "Buscar evento…" : "Search event…"}
+              style={{
+                width: "100%",
+                height: "32px",
+                padding: "0 10px",
+                border: "1px solid var(--line)",
+                borderRadius: "8px",
+                background: "transparent",
+                color: "var(--ink)",
+                fontSize: "0.82rem",
+                outline: "none",
+              }}
+            />
+          </div>
+          <div style={{ overflowY: "auto", padding: "4px 0" }}>
+            {groups.map((group) => {
+              const options = group.options.filter((o) => !needle || o.label.toLowerCase().includes(needle));
+              if (options.length === 0) return null;
+              return (
+                <div key={group.label}>
+                  <div style={{ padding: "8px 12px 4px", fontSize: "0.68rem", fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", color: "var(--muted)" }}>
+                    {group.label}
+                  </div>
+                  {options.map((option) => {
+                    const checked = value.includes(option.value);
+                    const disabled = !checked && atLimit;
+                    return (
+                      <button
+                        key={option.value}
+                        type="button"
+                        role="option"
+                        aria-selected={checked}
+                        disabled={disabled}
+                        onClick={() => toggle(option.value)}
+                        style={{
+                          width: "100%",
+                          display: "flex",
+                          alignItems: "center",
+                          gap: "10px",
+                          padding: "7px 12px",
+                          border: "none",
+                          background: checked ? "var(--paper-2)" : "transparent",
+                          color: "var(--ink)",
+                          fontSize: "0.82rem",
+                          textAlign: "left",
+                          cursor: disabled ? "not-allowed" : "pointer",
+                          opacity: disabled ? 0.4 : 1,
+                        }}
+                      >
+                        <span
+                          style={{
+                            width: "16px",
+                            height: "16px",
+                            flexShrink: 0,
+                            display: "grid",
+                            placeItems: "center",
+                            borderRadius: "4px",
+                            border: "1px solid var(--line)",
+                            background: checked ? "var(--ink)" : "transparent",
+                            color: "var(--white, #fff)",
+                          }}
+                        >
+                          {checked && <Check size={12} />}
+                        </span>
+                        <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                          {option.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              );
+            })}
+          </div>
+          <div
+            style={{
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+              gap: "8px",
+              padding: "8px 12px",
+              borderTop: "1px solid var(--line-soft)",
+              fontSize: "0.74rem",
+              color: "var(--muted)",
+            }}
+          >
+            <span>
+              {atLimit
+                ? es ? `Máximo ${MAX_COMPARED_EVENTS} eventos` : `Up to ${MAX_COMPARED_EVENTS} events`
+                : value.length >= 2
+                  ? es ? "Comparando en el gráfico" : "Comparing in chart"
+                  : es ? "Elige 2+ para comparar" : "Pick 2+ to compare"}
+            </span>
+            <button
+              type="button"
+              disabled={value.length === 0}
+              onClick={() => onChange([])}
+              style={{ border: "none", background: "transparent", color: "var(--ink)", fontWeight: 600, fontSize: "0.76rem", cursor: value.length ? "pointer" : "default", opacity: value.length ? 1 : 0.4 }}
+            >
+              {es ? "Limpiar" : "Clear"}
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function matchesDateFilter(
   saleDate: Date,
   filterType: string,
   selectedYear: number,
   customStart: string,
   customEnd: string,
+  tz: TimeZoneMode,
 ): boolean {
   const now = new Date();
+  const utc = tz === "utc";
   if (filterType === "7d" || filterType === "15d") {
-    const from = new Date();
-    from.setDate(now.getDate() - (filterType === "7d" ? 7 : 15));
-    from.setHours(0, 0, 0, 0);
+    const days = filterType === "7d" ? 7 : 15;
+    const from = utc
+      ? new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() - days))
+      : new Date(now.getFullYear(), now.getMonth(), now.getDate() - days);
     return saleDate >= from;
   }
   if (filterType === "ytd") {
-    return saleDate >= new Date(now.getFullYear(), 0, 1);
+    return saleDate >= (utc ? new Date(Date.UTC(now.getUTCFullYear(), 0, 1)) : new Date(now.getFullYear(), 0, 1));
   }
   if (filterType === "year") {
-    return saleDate.getFullYear() === selectedYear;
+    return tzParts(saleDate, tz).y === selectedYear;
   }
   if (filterType === "custom") {
-    if (customStart && saleDate < new Date(customStart + "T00:00:00")) {
+    const suffix = utc ? "Z" : "";
+    if (customStart && saleDate < new Date(`${customStart}T00:00:00${suffix}`)) {
       return false;
     }
-    if (customEnd && saleDate > new Date(customEnd + "T23:59:59")) {
+    if (customEnd && saleDate > new Date(`${customEnd}T23:59:59${utc ? ".999Z" : ""}`)) {
       return false;
     }
   }
@@ -1183,50 +1414,56 @@ function getGroupingKeyAndLabel(
   date: Date,
   grouping: ChartGrouping,
   language: Language,
+  tz: TimeZoneMode,
 ): { key: string; label: string } {
+  const locale = language === "es" ? "es-AR" : "en-US";
+  const zone = tz === "utc" ? "UTC" : undefined;
+  const { y, m, d, h, dow } = tzParts(date, tz);
+  const hh = String(h).padStart(2, "0");
+
   if (grouping === "hourly") {
-    const hh = String(date.getHours()).padStart(2, "0");
-    return { key: `${toLocalYYYYMMDD(date)}T${hh}`, label: `${hh}:00` };
+    return { key: `${tzDayKey(date, tz)}T${hh}`, label: `${hh}:00` };
   }
 
   if (grouping === "hourlyRange") {
-    const hh = String(date.getHours()).padStart(2, "0");
-    const day = date.toLocaleDateString(language === "es" ? "es-AR" : "en-US", {
+    const day = date.toLocaleDateString(locale, {
       month: "short",
       day: "2-digit",
+      timeZone: zone,
     });
-    return { key: `${toLocalYYYYMMDD(date)}T${hh}`, label: `${day} ${hh}:00` };
+    return { key: `${tzDayKey(date, tz)}T${hh}`, label: `${day} ${hh}:00` };
   }
 
   if (grouping === "weekly") {
-    const startOfWeek = new Date(date);
-    const day = startOfWeek.getDay();
-    const diff = startOfWeek.getDate() - day + (day === 0 ? -6 : 1);
-    startOfWeek.setDate(diff);
-
-    const key = toLocalYYYYMMDD(startOfWeek);
-    const label =
-      language === "es"
-        ? `Sem. del ${startOfWeek.toLocaleDateString("es-AR", { month: "short", day: "2-digit" })}`
-        : `Wk of ${startOfWeek.toLocaleDateString("en-US", { month: "short", day: "2-digit" })}`;
-    return { key, label };
+    // Monday of the week, as a calendar day (built at UTC midnight, labelled in UTC).
+    const startOfWeek = new Date(Date.UTC(y, m, d - dow + (dow === 0 ? -6 : 1)));
+    const key = startOfWeek.toISOString().slice(0, 10);
+    const dayLabel = startOfWeek.toLocaleDateString(locale, {
+      month: "short",
+      day: "2-digit",
+      timeZone: "UTC",
+    });
+    return { key, label: language === "es" ? `Sem. del ${dayLabel}` : `Wk of ${dayLabel}` };
   }
 
   if (grouping === "monthly") {
-    const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}`;
-    const label = date.toLocaleDateString(
-      language === "es" ? "es-AR" : "en-US",
-      { month: "short", year: "numeric" },
-    );
+    const key = `${y}-${String(m + 1).padStart(2, "0")}`;
+    const label = date.toLocaleDateString(locale, {
+      month: "short",
+      year: "numeric",
+      timeZone: zone,
+    });
     return { key, label };
   }
 
-  const key = toLocalYYYYMMDD(date);
-  const label = date.toLocaleDateString(language === "es" ? "es-AR" : "en-US", {
-    month: "short",
-    day: "2-digit",
-  });
-  return { key, label };
+  return {
+    key: tzDayKey(date, tz),
+    label: date.toLocaleDateString(locale, {
+      month: "short",
+      day: "2-digit",
+      timeZone: zone,
+    }),
+  };
 }
 
 function csvEscape(value: string | number | boolean) {
@@ -2450,6 +2687,8 @@ function ConsolidatedDashboard({
   resolvedGrouping,
   setChartGrouping,
   isLargeRange,
+  timeZone,
+  setTimeZone,
 }: {
   consolidated: ConsolidatedSummary;
   trendData: ConsolidatedPoint[];
@@ -2468,9 +2707,14 @@ function ConsolidatedDashboard({
   resolvedGrouping: ChartGrouping;
   setChartGrouping: (val: "daily" | "weekly" | "monthly") => void;
   isLargeRange: boolean;
+  timeZone: TimeZoneMode;
+  setTimeZone: (val: TimeZoneMode) => void;
 }) {
   const [metric, setMetric] = useState<"revenue" | "photos">("revenue");
-  const [selectedEventFilter, setSelectedEventFilter] = useState<string>("all");
+  const [selectedEvents, setSelectedEvents] = useState<string[]>([]);
+  // One selection keeps the single-event behaviour (sub-events etc.); 2+ compares them.
+  const selectedEventFilter = selectedEvents.length === 1 ? selectedEvents[0] : "all";
+  const compareMode = selectedEvents.length >= 2;
   const [unitOverride, setUnitOverride] = useState<"hour" | "day" | null>(null);
   const [seriesMode, setSeriesMode] = useState<"total" | "events">("total");
   const t = TRANSLATIONS[language];
@@ -2485,7 +2729,7 @@ function ConsolidatedDashboard({
         : resolvedGrouping;
   const isHourly =
     effectiveGrouping === "hourly" || effectiveGrouping === "hourlyRange";
-  const eventsMode = seriesMode === "events" && selectedEventFilter === "all";
+  const eventsMode = compareMode || (seriesMode === "events" && selectedEvents.length === 0);
 
   const pickGrouping = (g: "weekly" | "monthly") => {
     setUnitOverride(null);
@@ -2514,18 +2758,48 @@ function ConsolidatedDashboard({
     return map;
   }, [allProfiles]);
 
+  const compareDefs = useMemo(
+    () =>
+      selectedEvents.flatMap((value) => {
+        if (value.startsWith("custom:")) {
+          const evt = customEvents.find((e) => e.id === value.slice("custom:".length));
+          return evt ? [{ id: value, name: evt.name, albumIds: new Set(evt.albumIds) }] : [];
+        }
+        const title = value.replace(/^album:/, "");
+        const ids = Object.values(albumMap)
+          .filter((album) => isAlbumMatch(album.title, title))
+          .map((album) => album.id);
+        return [{ id: value, name: title, albumIds: new Set(ids) }];
+      }),
+    [selectedEvents, customEvents, albumMap],
+  );
+
   const eventsData = useMemo(() => {
     const series: { id: string; name: string }[] = [];
     const points: any[] = [];
     if (!eventsMode) return { points, series };
 
     const inRange = (d: Date) =>
-      matchesDateFilter(d, filterType, selectedYear, customStart, customEnd);
+      matchesDateFilter(d, filterType, selectedYear, customStart, customEnd, timeZone);
 
-    const publishedAlbums = Object.values(albumMap).filter((album) => {
-      const d = new Date(album.publishedAt || album.createdAt);
-      return !isNaN(d.getTime()) && inRange(d);
-    });
+    // Compare mode: one series per selected event, whatever its publication date.
+    // Otherwise: one series per album published inside the date range.
+    const albumToSeries = new Map<string, string[]>();
+    let publishedAlbums: AlbumInsight[];
+    if (compareMode) {
+      compareDefs.forEach((def) =>
+        def.albumIds.forEach((albumId) =>
+          albumToSeries.set(albumId, [...(albumToSeries.get(albumId) || []), def.id]),
+        ),
+      );
+      publishedAlbums = Object.values(albumMap).filter((album) => albumToSeries.has(album.id));
+    } else {
+      publishedAlbums = Object.values(albumMap).filter((album) => {
+        const d = new Date(album.publishedAt || album.createdAt);
+        return !isNaN(d.getTime()) && inRange(d);
+      });
+      publishedAlbums.forEach((album) => albumToSeries.set(album.id, [album.id]));
+    }
     const publishedIds = new Set(publishedAlbums.map((album) => album.id));
 
     const attribute = (sale: Sale): { id: string; ratio: number }[] => {
@@ -2534,7 +2808,9 @@ function ConsolidatedDashboard({
         const counts: Record<string, number> = {};
         photos.forEach((p) => {
           if (publishedIds.has(p.albumId)) {
-            counts[p.albumId] = (counts[p.albumId] || 0) + 1;
+            (albumToSeries.get(p.albumId) || []).forEach((seriesId) => {
+              counts[seriesId] = (counts[seriesId] || 0) + 1;
+            });
           }
         });
         return Object.entries(counts).map(([id, count]) => ({
@@ -2545,7 +2821,7 @@ function ConsolidatedDashboard({
       const match = publishedAlbums.find((album) =>
         isAlbumMatch(sale.album, album.title),
       );
-      return match ? [{ id: match.id, ratio: 1 }] : [];
+      return match ? (albumToSeries.get(match.id) || []).map((id) => ({ id, ratio: 1 })) : [];
     };
 
     const sales: { sale: Sale; date: Date; allocs: { id: string; ratio: number }[] }[] = [];
@@ -2556,19 +2832,27 @@ function ConsolidatedDashboard({
         const date = new Date(sale.date);
         if (isNaN(date.getTime()) || !inRange(date)) return;
         const allocs = attribute(sale);
+        if (compareMode && allocs.length === 0) return;
         allocs.forEach(({ id, ratio }) => {
-          revenueById[id] = (revenueById[id] || 0) + sale.total * ratio;
+          revenueById[id] = (revenueById[id] || 0) + sale.grossTotal * ratio;
         });
         sales.push({ sale, date, allocs });
       });
     });
 
-    const topIds = Object.keys(revenueById)
-      .sort((x, y) => revenueById[y] - revenueById[x])
-      .slice(0, MAX_EVENT_LINES);
+    const topIds = compareMode
+      ? compareDefs.map((def) => def.id)
+      : Object.keys(revenueById)
+          .sort((x, y) => revenueById[y] - revenueById[x])
+          .slice(0, MAX_EVENT_LINES);
     const topSet = new Set(topIds);
     topIds.forEach((id) =>
-      series.push({ id, name: albumMap[id]?.title || id }),
+      series.push({
+        id,
+        name: compareMode
+          ? compareDefs.find((def) => def.id === id)?.name || id
+          : albumMap[id]?.title || id,
+      }),
     );
 
     const groups: Record<string, Record<string, any>> = {};
@@ -2576,8 +2860,7 @@ function ConsolidatedDashboard({
       const { key, label } = getGroupingKeyAndLabel(
         date,
         effectiveGrouping,
-        language,
-      );
+        language, timeZone);
       if (!groups[key]) {
         groups[key] = {
           label,
@@ -2594,19 +2877,23 @@ function ConsolidatedDashboard({
       }
       const g = groups[key];
       const photos = sale.photos || 0;
-      g.totalRevenue += sale.total;
-      g.totalPhotos += photos;
+      // Compare mode totals only count the selected events' share of each sale.
+      const share = compareMode
+        ? Math.min(1, allocs.reduce((sum, a) => sum + a.ratio, 0))
+        : 1;
+      g.totalRevenue += sale.grossTotal * share;
+      g.totalPhotos += photos * share;
       g.totalSales += 1;
 
       let assigned = 0;
       allocs.forEach(({ id, ratio }) => {
         if (!topSet.has(id)) return;
         assigned += ratio;
-        g[`ev_${id}_revenue`] += sale.total * ratio;
+        g[`ev_${id}_revenue`] += sale.grossTotal * ratio;
         g[`ev_${id}_photos`] += photos * ratio;
       });
-      const rest = Math.max(0, 1 - assigned);
-      g.others_revenue += sale.total * rest;
+      const rest = compareMode ? 0 : Math.max(0, 1 - assigned);
+      g.others_revenue += sale.grossTotal * rest;
       g.others_photos += photos * rest;
     });
 
@@ -2632,6 +2919,8 @@ function ConsolidatedDashboard({
     };
   }, [
     eventsMode,
+    compareMode,
+    compareDefs,
     albumMap,
     allProfiles,
     filterType,
@@ -2640,43 +2929,12 @@ function ConsolidatedDashboard({
     customEnd,
     effectiveGrouping,
     language,
+    timeZone,
   ]);
 
   const filteredChartData = useMemo(() => {
-    const now = new Date();
-    const matchesFilter = (saleDate: Date) => {
-      if (filterType === "7d") {
-        const sevenDaysAgo = new Date();
-        sevenDaysAgo.setDate(now.getDate() - 7);
-        sevenDaysAgo.setHours(0, 0, 0, 0);
-        return saleDate >= sevenDaysAgo;
-      }
-      if (filterType === "15d") {
-        const fifteenDaysAgo = new Date();
-        fifteenDaysAgo.setDate(now.getDate() - 15);
-        fifteenDaysAgo.setHours(0, 0, 0, 0);
-        return saleDate >= fifteenDaysAgo;
-      }
-      if (filterType === "ytd") {
-        const startOfYear = new Date(now.getFullYear(), 0, 1);
-        return saleDate >= startOfYear;
-      }
-      if (filterType === "year") {
-        return saleDate.getFullYear() === selectedYear;
-      }
-      if (filterType === "custom") {
-        if (customStart) {
-          const start = new Date(customStart + "T00:00:00");
-          if (saleDate < start) return false;
-        }
-        if (customEnd) {
-          const end = new Date(customEnd + "T23:59:59");
-          if (saleDate > end) return false;
-        }
-        return true;
-      }
-      return true;
-    };
+    const matchesFilter = (saleDate: Date) =>
+      matchesDateFilter(saleDate, filterType, selectedYear, customStart, customEnd, timeZone);
 
     if (eventsMode) return eventsData.points;
 
@@ -2737,8 +2995,7 @@ function ConsolidatedDashboard({
         const { key, label } = getGroupingKeyAndLabel(
           saleDate,
           effectiveGrouping,
-          language,
-        );
+          language, timeZone);
         if (!groups[key]) {
           groups[key] = {
             date: saleDate,
@@ -2763,7 +3020,7 @@ function ConsolidatedDashboard({
           }
         }
 
-        groups[key].totalRevenue += sale.total;
+        groups[key].totalRevenue += sale.grossTotal;
         groups[key].totalPhotos += sale.photos || 0;
         groups[key].totalSales += 1;
 
@@ -2790,7 +3047,7 @@ function ConsolidatedDashboard({
             Object.entries(allocations).forEach(([subId, count]) => {
               const ratio = count / totalPhotos;
               groups[key][`${subId}_revenue`] =
-                (groups[key][`${subId}_revenue`] || 0) + sale.total * ratio;
+                (groups[key][`${subId}_revenue`] || 0) + sale.grossTotal * ratio;
               groups[key][`${subId}_photos`] =
                 (groups[key][`${subId}_photos`] || 0) +
                 (sale.photos || 0) * ratio;
@@ -2799,20 +3056,20 @@ function ConsolidatedDashboard({
             if (unclassifiedCount > 0) {
               const ratio = unclassifiedCount / totalPhotos;
               groups[key][`unclassified_revenue`] =
-                (groups[key][`unclassified_revenue`] || 0) + sale.total * ratio;
+                (groups[key][`unclassified_revenue`] || 0) + sale.grossTotal * ratio;
               groups[key][`unclassified_photos`] =
                 (groups[key][`unclassified_photos`] || 0) +
                 (sale.photos || 0) * ratio;
             }
           } else {
             groups[key][`unclassified_revenue`] =
-              (groups[key][`unclassified_revenue`] || 0) + sale.total;
+              (groups[key][`unclassified_revenue`] || 0) + sale.grossTotal;
             groups[key][`unclassified_photos`] =
               (groups[key][`unclassified_photos`] || 0) + (sale.photos || 0);
           }
         } else {
           groups[key][`${profile.id}_revenue`] =
-            (groups[key][`${profile.id}_revenue`] || 0) + sale.total;
+            (groups[key][`${profile.id}_revenue`] || 0) + sale.grossTotal;
           groups[key][`${profile.id}_photos`] =
             (groups[key][`${profile.id}_photos`] || 0) + (sale.photos || 0);
         }
@@ -2867,6 +3124,7 @@ function ConsolidatedDashboard({
     albumMap,
     effectiveGrouping,
     language,
+    timeZone,
   ]);
 
   const chartLines = useMemo(() => {
@@ -2889,7 +3147,7 @@ function ConsolidatedDashboard({
       lines.push({
         dataKey: metric === "revenue" ? "totalRevenue" : "totalPhotos",
         name: "Total",
-        color: "var(--ink, #000000)",
+        color: "rgba(156, 163, 175, 0.45)",
         strokeWidth: 2,
       });
       return lines;
@@ -3029,38 +3287,39 @@ function ConsolidatedDashboard({
 
     const albums = Object.values(mergedAlbums).sort((a, b) => b.revenue - a.revenue);
 
-    if (selectedEventFilter === "all") {
+    if (selectedEvents.length === 0) {
       return albums;
     }
 
-    if (selectedEventFilter.startsWith("custom:")) {
-      const eventId = selectedEventFilter.replace("custom:", "");
-      const targetCustomEvent = customEvents.find((event) => event.id === eventId);
-      if (!targetCustomEvent) {
-        return [];
-      }
+    return albums.filter((album) =>
+      selectedEvents.some((value) => {
+        if (value.startsWith("custom:")) {
+          const evt = customEvents.find((event) => event.id === value.slice("custom:".length));
+          return !!evt && evt.albumIds.includes(album.id);
+        }
+        return isAlbumMatch(album.title, value.replace(/^album:/, ""));
+      }),
+    );
+  }, [allProfiles, selectedEvents, customEvents]);
 
-      return albums.filter((album) => targetCustomEvent.albumIds.includes(album.id));
-    }
-
-    if (selectedEventFilter.startsWith("album:")) {
-      const targetAlbumTitle = selectedEventFilter.replace("album:", "");
-      return albums.filter((album) => isAlbumMatch(album.title, targetAlbumTitle));
-    }
-
-    return albums;
-  }, [allProfiles, selectedEventFilter, customEvents]);
+  const albumPeakDays = useMemo(() => computeAlbumPeakDays(allProfiles, timeZone), [allProfiles, timeZone]);
 
   const exportSalesByEventCsv = () => {
     const es = language === "es";
     const header = es
-      ? ["Evento", "Fecha", "Bruto", "Neto", "Ordenes", "Publicadas", "Vendidas", "Ratio %", "ROI (neto/foto)", "Conv. % (ordenes/vistas)", "Fotos por orden", "Vistas"]
-      : ["Event", "Date", "Gross", "Net", "Orders", "Published", "Sold", "Ratio %", "ROI (net/photo)", "Conv. % (orders/views)", "Photos per order", "Views"];
-    const rows = consolidatedAlbums.map((album) => [
+      ? ["Evento", "Fecha", "Bruto", "Neto", "Dia pico", "Dias desde evento", "Ordenes dia pico", "Neto dia pico", "Ordenes", "Publicadas", "Vendidas", "Ratio %", "ROI (neto/foto)", "Conv. % (ordenes/vistas)", "Fotos por orden", "Vistas"]
+      : ["Event", "Date", "Gross", "Net", "Peak day", "Days after event", "Peak day orders", "Peak day net", "Orders", "Published", "Sold", "Ratio %", "ROI (net/photo)", "Conv. % (orders/views)", "Photos per order", "Views"];
+    const rows = consolidatedAlbums.map((album) => {
+      const peak = albumPeakDays.get(album.id);
+      return [
       album.title,
       album.createdAt ? String(album.createdAt).slice(0, 10) : "",
       album.revenue.toFixed(2),
       album.netRevenue.toFixed(2),
+      peak ? peak.day : "",
+      peak && peak.offsetDays !== null ? String(peak.offsetDays) : "",
+      peak ? String(peak.orders) : "",
+      peak ? peak.net.toFixed(2) : "",
       String(album.sales),
       String(album.photos),
       String(album.soldPhotos),
@@ -3069,7 +3328,8 @@ function ConsolidatedDashboard({
       album.views > 0 ? ((album.sales / album.views) * 100).toFixed(2) : "",
       album.sales > 0 ? (album.soldPhotos / album.sales).toFixed(1) : "",
       String(album.views),
-    ]);
+      ];
+    });
     downloadCsv(
       `sales-by-event-${new Date().toISOString().slice(0, 10)}.csv`,
       [header, ...rows],
@@ -3091,112 +3351,73 @@ function ConsolidatedDashboard({
           <div
             style={{
               display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
+              flexDirection: "column",
+              gap: "14px",
             }}
           >
-            <div>
-              <h2>{t.consolidatedSales}</h2>
-              <p>
-                {language === "es"
-                  ? `Comparación de ${metric === "revenue" ? "ingresos netos" : "cantidad de fotos vendidas"} por periodo.`
-                  : `Comparison of ${metric === "revenue" ? "net revenue" : "quantity of sold photos"} by period.`}
-              </p>
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "flex-start",
+                gap: "12px",
+              }}
+            >
+              <div>
+                <h2>{t.consolidatedSales}</h2>
+                <p>
+                  {language === "es"
+                    ? `Comparación de ${metric === "revenue" ? "ingresos netos" : "cantidad de fotos vendidas"} por periodo.`
+                    : `Comparison of ${metric === "revenue" ? "net revenue" : "quantity of sold photos"} by period.`}
+                </p>
+              </div>
+              <TrendingUp size={21} />
             </div>
-            <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-              <div className="filter-select-wrap">
-                <Calendar size={14} className="select-icon" />
-                <select
-                  value={selectedEventFilter}
-                  onChange={(e) => setSelectedEventFilter(e.target.value)}
-                  aria-label={
-                    language === "es"
-                      ? "Filtrar por evento o álbum"
-                      : "Filter by event or album"
-                  }
-                >
-                  <option value="all">
-                    {language === "es" ? "Todos los eventos" : "All Events"}
-                  </option>
+            <div
+              className="chart-toolbar"
+              style={{
+                display: "flex",
+                flexWrap: "wrap",
+                alignItems: "center",
+                gap: "8px 10px",
+              }}
+            >
+              <EventMultiSelect
+                value={selectedEvents}
+                onChange={setSelectedEvents}
+                language={language}
+                groups={[
+                  ...(customEvents.length > 0
+                    ? [
+                        {
+                          label: language === "es" ? "Eventos Agrupados" : "Grouped Events",
+                          options: customEvents.map((evt) => ({ value: `custom:${evt.id}`, label: evt.name })),
+                        },
+                      ]
+                    : []),
+                  {
+                    label: language === "es" ? "Álbumes" : "Albums",
+                    options: allAlbumTitles.map((title) => ({ value: `album:${title}`, label: title })),
+                  },
+                ]}
+              />
 
-                  {customEvents.length > 0 && (
-                    <optgroup
-                      label={
-                        language === "es"
-                          ? "Eventos Agrupados"
-                          : "Grouped Events"
-                      }
-                    >
-                      {customEvents.map((evt) => (
-                        <option
-                          key={`custom:${evt.id}`}
-                          value={`custom:${evt.id}`}
-                        >
-                          {evt.name}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-
-                  {allAlbumTitles.length > 0 && (
-                    <optgroup label={language === "es" ? "Álbumes" : "Albums"}>
-                      {allAlbumTitles.map((title) => (
-                        <option key={`album:${title}`} value={`album:${title}`}>
-                          {title}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                </select>
-              </div>
-
-              <div
-                style={{
-                  display: "flex",
-                  gap: "4px",
-                  background: "var(--paper-2)",
-                  padding: "4px",
-                  borderRadius: "999px",
-                  border: "1px solid var(--line)",
-                }}
-              >
-                <button
-                  className={`filter-pill ${metric === "revenue" ? "active" : ""}`}
-                  style={{
-                    height: "28px",
-                    padding: "0 12px",
-                    border: "none",
-                    borderRadius: "999px",
-                    background:
-                      metric === "revenue" ? "var(--ink)" : "transparent",
-                    color: metric === "revenue" ? "var(--white)" : "var(--ink)",
-                    fontSize: "0.78rem",
-                    fontWeight: "600",
-                    cursor: "pointer",
-                  }}
-                  onClick={() => setMetric("revenue")}
-                >
-                  {language === "es" ? "Precio" : "Price"}
-                </button>
-                <button
-                  className={`filter-pill ${metric === "photos" ? "active" : ""}`}
-                  style={{
-                    height: "28px",
-                    padding: "0 12px",
-                    border: "none",
-                    borderRadius: "999px",
-                    background:
-                      metric === "photos" ? "var(--ink)" : "transparent",
-                    color: metric === "photos" ? "var(--white)" : "var(--ink)",
-                    fontSize: "0.78rem",
-                    fontWeight: "600",
-                    cursor: "pointer",
-                  }}
-                  onClick={() => setMetric("photos")}
-                >
-                  {language === "es" ? "Fotos" : "Photos"}
-                </button>
-              </div>
+              <SegmentedToggle
+                value={metric}
+                onChange={(v) => setMetric(v as "revenue" | "photos")}
+                options={[
+                  { value: "revenue", label: language === "es" ? "Precio" : "Price" },
+                  { value: "photos", label: language === "es" ? "Fotos" : "Photos" },
+                ]}
+              />
+              <SegmentedToggle
+                value={timeZone}
+                onChange={(v) => setTimeZone(v as TimeZoneMode)}
+                options={[
+                  { value: "utc", label: "UTC" },
+                  { value: "local", label: language === "es" ? "Hora local" : "Local time" },
+                ]}
+              />
               <SegmentedToggle
                 value={isHourly ? "hour" : effectiveGrouping === "daily" ? "day" : ""}
                 onChange={(v) => setUnitOverride(v as "hour" | "day")}
@@ -3205,7 +3426,7 @@ function ConsolidatedDashboard({
                   { value: "day", label: language === "es" ? "Días" : "Days" },
                 ]}
               />
-              {selectedEventFilter === "all" && (
+              {selectedEvents.length === 0 && (
                 <SegmentedToggle
                   value={seriesMode}
                   onChange={(v) => setSeriesMode(v as "total" | "events")}
@@ -3221,7 +3442,6 @@ function ConsolidatedDashboard({
                   ]}
                 />
               )}
-              <TrendingUp size={21} />
             </div>
           </div>
 
@@ -3534,6 +3754,14 @@ function ConsolidatedDashboard({
               <p>{t.salesByEventDesc}</p>
             </div>
             <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+              <SegmentedToggle
+                value={timeZone}
+                onChange={(v) => setTimeZone(v as TimeZoneMode)}
+                options={[
+                  { value: "utc", label: "UTC" },
+                  { value: "local", label: language === "es" ? "Hora local" : "Local time" },
+                ]}
+              />
               <button
                 className="text-button"
                 disabled={consolidatedAlbums.length === 0}
@@ -3553,6 +3781,15 @@ function ConsolidatedDashboard({
                   <th>{t.date}</th>
                   <th>{t.tableGross}</th>
                   <th>{t.tableNet}</th>
+                  <th
+                    title={
+                      language === "es"
+                        ? "Neto del mejor dia de ventas (UTC como Lumepic, o tu hora local segun el selector). Pasa el mouse para ver el dia."
+                        : "Net of the best sales day (UTC like Lumepic, or your local time per the toggle). Hover for the day."
+                    }
+                  >
+                    {language === "es" ? "PICO" : "PEAK"}
+                  </th>
                   <th>ORDERS</th>
                   <th>PUBLISHED</th>
                   <th>SALES</th>
@@ -3602,6 +3839,29 @@ function ConsolidatedDashboard({
                     <td data-label={t.tableNet}>
                       {money.format(album.netRevenue)}
                     </td>
+                    <td
+                      data-label={language === "es" ? "PICO" : "PEAK"}
+                      title={peakDayTitle(albumPeakDays.get(album.id), language)}
+                    >
+                      <span style={{ display: "inline-flex", flexDirection: "column", alignItems: "center" }}>
+                      {albumPeakDays.has(album.id)
+                        ? money.format(albumPeakDays.get(album.id)!.net)
+                        : "—"}
+                      {albumPeakDays.get(album.id)?.offsetDays != null && (
+                        <small
+                          style={{
+                            display: "block",
+                            fontSize: 10,
+                            lineHeight: 1.2,
+                            opacity: 0.6,
+                            whiteSpace: "nowrap",
+                          }}
+                        >
+                          {peakOffsetLabel(albumPeakDays.get(album.id)!.offsetDays, language)}
+                        </small>
+                      )}
+                      </span>
+                    </td>
                     <td data-label="ORDERS">{album.sales}</td>
                     <td data-label="PUBLISHED">
                       {compact.format(album.photos)}
@@ -3633,7 +3893,7 @@ function ConsolidatedDashboard({
                 {consolidatedAlbums.length === 0 && (
                   <tr>
                     <td
-                      colSpan={12}
+                      colSpan={13}
                       style={{
                         textAlign: "center",
                         color: "var(--muted)",
@@ -3657,6 +3917,109 @@ function ConsolidatedDashboard({
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const COHORT_MONTHS = 12;
+
+type AlbumPeakDay = { day: string; orders: number; photos: number; net: number; offsetDays: number | null };
+
+function dayKey(time: number, tz: TimeZoneMode) {
+  return tzDayKey(new Date(time), tz);
+}
+
+function dayKeyToTime(day: string) {
+  const [y, m, d] = day.split("-").map(Number);
+  return Date.UTC(y, m - 1, d);
+}
+
+function formatPeakDay(day: string, language: Language) {
+  return new Date(dayKeyToTime(day)).toLocaleDateString(language === "es" ? "es" : "en", {
+    day: "numeric",
+    month: "short",
+    timeZone: "UTC",
+  });
+}
+
+// Best day (highest net, ties by orders) per album, with its offset from the
+// album's event date. Same sale-to-album attribution as the cohort table.
+function computeAlbumPeakDays(allProfiles: DashboardSummary[], tz: TimeZoneMode) {
+  const albumDates = new Map<string, string>();
+  const days = new Map<string, Map<string, { orders: number; photos: number; net: number }>>();
+  const add = (albumId: string, day: string, photos: number, net: number) => {
+    if (!albumId) return;
+    const byDay = days.get(albumId) || new Map<string, { orders: number; photos: number; net: number }>();
+    const entry = byDay.get(day) || { orders: 0, photos: 0, net: 0 };
+    entry.orders += 1;
+    entry.photos += photos;
+    entry.net += net;
+    byDay.set(day, entry);
+    days.set(albumId, byDay);
+  };
+
+  allProfiles.forEach((profile) => {
+    profile.albums.forEach((album) => {
+      if (!albumDates.has(album.id)) albumDates.set(album.id, album.createdAt);
+    });
+    profile.sales.forEach((sale) => {
+      if (sale.isComped) return;
+      const time = new Date(sale.date).getTime();
+      if (isNaN(time)) return;
+      const day = dayKey(time, tz);
+      const albumIds = new Set(sale.photographs.map((photo) => photo.albumId).filter(Boolean));
+      if (albumIds.size === 1) {
+        add([...albumIds][0], day, sale.photos, sale.grossTotal);
+      } else if (albumIds.size > 1) {
+        // Mixed-album order: split the net by each album's share of the photos.
+        albumIds.forEach((id) => {
+          const count = sale.photographs.filter((photo) => photo.albumId === id).length;
+          add(id, day, count, sale.grossTotal * (count / sale.photographs.length));
+        });
+      } else {
+        const album = profile.albums.find((item) => isAlbumMatch(sale.album, item.title));
+        if (album) add(album.id, day, sale.photos, sale.grossTotal);
+      }
+    });
+  });
+
+  const peaks = new Map<string, AlbumPeakDay>();
+  days.forEach((byDay, albumId) => {
+    let best: { day: string; orders: number; photos: number; net: number } | null = null;
+    byDay.forEach((entry, day) => {
+      if (
+        !best ||
+        entry.net > best.net ||
+        (entry.net === best.net && entry.orders > best.orders)
+      ) {
+        best = { day, ...entry };
+      }
+    });
+    if (!best) return;
+    const eventTime = new Date(albumDates.get(albumId) || "").getTime();
+    const offsetDays = isNaN(eventTime)
+      ? null
+      : Math.round((dayKeyToTime((best as { day: string }).day) - dayKeyToTime(dayKey(eventTime, tz))) / DAY_MS);
+    peaks.set(albumId, { ...(best as { day: string; orders: number; photos: number; net: number }), offsetDays });
+  });
+  return peaks;
+}
+
+function peakOffsetLabel(offsetDays: number | null, language: Language) {
+  if (offsetDays === null) return "";
+  const es = language === "es";
+  if (offsetDays === 0) return es ? "Mismo día" : "Same day";
+  if (offsetDays < 0) return es ? `${-offsetDays}d antes` : `${-offsetDays}d before`;
+  if (es) return `${offsetDays}º día`;
+  const mod100 = offsetDays % 100;
+  const mod10 = offsetDays % 10;
+  const suffix =
+    mod100 >= 11 && mod100 <= 13 ? "th" : mod10 === 1 ? "st" : mod10 === 2 ? "nd" : mod10 === 3 ? "rd" : "th";
+  return `${offsetDays}${suffix} day`;
+}
+
+function peakDayTitle(peak: AlbumPeakDay | undefined, language: Language) {
+  if (!peak) return undefined;
+  const offset =
+    peak.offsetDays === null ? "" : ` (${peak.offsetDays >= 0 ? "+" : ""}${peak.offsetDays}d)`;
+  const orders = language === "es" ? "ordenes" : "orders";
+  return `${formatPeakDay(peak.day, language)}${offset} · ${peak.orders} ${orders}`;
+}
 
 // Same day-of-month N months later, clamped to the last day of shorter months.
 function addMonthsUtc(date: Date, months: number): Date {
@@ -19118,6 +19481,7 @@ export function Dashboard() {
   const [selectedYear, setSelectedYear] = useState<number>(2026);
   const [customStart, setCustomStart] = useState<string>("");
   const [customEnd, setCustomEnd] = useState<string>("");
+  const [timeZone, setTimeZone] = useState<TimeZoneMode>("utc");
   const [chartGrouping, setChartGrouping] = useState<
     "daily" | "weekly" | "monthly"
   >("monthly");
@@ -19181,7 +19545,7 @@ export function Dashboard() {
     dashboard.profiles.forEach((profile) => {
       profile.sales.forEach((sale) => {
         if (sale.date) {
-          const year = new Date(sale.date).getFullYear();
+          const year = tzParts(new Date(sale.date), timeZone).y;
           if (!isNaN(year)) {
             years.add(year);
           }
@@ -19192,7 +19556,9 @@ export function Dashboard() {
       years.add(new Date().getFullYear());
     }
     return Array.from(years).sort((a, b) => b - a);
-  }, [dashboard]);
+  }, [dashboard,
+    timeZone,
+  ]);
 
   useEffect(() => {
     if (availableYears.length > 0 && !availableYears.includes(selectedYear)) {
@@ -19268,40 +19634,8 @@ export function Dashboard() {
   const filteredConsolidatedTrend = useMemo(() => {
     if (!dashboard) return [];
 
-    const now = new Date();
-    const matchesFilter = (saleDate: Date) => {
-      if (filterType === "7d") {
-        const sevenDaysAgo = new Date();
-        sevenDaysAgo.setDate(now.getDate() - 7);
-        sevenDaysAgo.setHours(0, 0, 0, 0);
-        return saleDate >= sevenDaysAgo;
-      }
-      if (filterType === "15d") {
-        const fifteenDaysAgo = new Date();
-        fifteenDaysAgo.setDate(now.getDate() - 15);
-        fifteenDaysAgo.setHours(0, 0, 0, 0);
-        return saleDate >= fifteenDaysAgo;
-      }
-      if (filterType === "ytd") {
-        const startOfYear = new Date(now.getFullYear(), 0, 1);
-        return saleDate >= startOfYear;
-      }
-      if (filterType === "year") {
-        return saleDate.getFullYear() === selectedYear;
-      }
-      if (filterType === "custom") {
-        if (customStart) {
-          const start = new Date(customStart + "T00:00:00");
-          if (saleDate < start) return false;
-        }
-        if (customEnd) {
-          const end = new Date(customEnd + "T23:59:59");
-          if (saleDate > end) return false;
-        }
-        return true;
-      }
-      return true;
-    };
+    const matchesFilter = (saleDate: Date) =>
+      matchesDateFilter(saleDate, filterType, selectedYear, customStart, customEnd, timeZone);
 
     const groups: Record<
       string,
@@ -19325,8 +19659,7 @@ export function Dashboard() {
         const { key, label } = getGroupingKeyAndLabel(
           saleDate,
           resolvedGrouping,
-          language,
-        );
+          language, timeZone);
         if (!groups[key]) {
           groups[key] = {
             date: saleDate,
@@ -19341,11 +19674,11 @@ export function Dashboard() {
           });
         }
 
-        groups[key].totalRevenue += sale.total;
+        groups[key].totalRevenue += sale.grossTotal;
         groups[key].totalPhotos += sale.photos || 0;
         groups[key].totalSales += 1;
         groups[key][`${profile.id}_revenue`] =
-          (groups[key][`${profile.id}_revenue`] || 0) + sale.total;
+          (groups[key][`${profile.id}_revenue`] || 0) + sale.grossTotal;
         groups[key][`${profile.id}_photos`] =
           (groups[key][`${profile.id}_photos`] || 0) + (sale.photos || 0);
       });
@@ -19378,45 +19711,14 @@ export function Dashboard() {
     customEnd,
     resolvedGrouping,
     language,
+    timeZone,
   ]);
 
   const filteredProfileTrend = useMemo(() => {
     if (!dashboard || !activeProfile) return [];
 
-    const now = new Date();
-    const matchesFilter = (saleDate: Date) => {
-      if (filterType === "7d") {
-        const sevenDaysAgo = new Date();
-        sevenDaysAgo.setDate(now.getDate() - 7);
-        sevenDaysAgo.setHours(0, 0, 0, 0);
-        return saleDate >= sevenDaysAgo;
-      }
-      if (filterType === "15d") {
-        const fifteenDaysAgo = new Date();
-        fifteenDaysAgo.setDate(now.getDate() - 15);
-        fifteenDaysAgo.setHours(0, 0, 0, 0);
-        return saleDate >= fifteenDaysAgo;
-      }
-      if (filterType === "ytd") {
-        const startOfYear = new Date(now.getFullYear(), 0, 1);
-        return saleDate >= startOfYear;
-      }
-      if (filterType === "year") {
-        return saleDate.getFullYear() === selectedYear;
-      }
-      if (filterType === "custom") {
-        if (customStart) {
-          const start = new Date(customStart + "T00:00:00");
-          if (saleDate < start) return false;
-        }
-        if (customEnd) {
-          const end = new Date(customEnd + "T23:59:59");
-          if (saleDate > end) return false;
-        }
-        return true;
-      }
-      return true;
-    };
+    const matchesFilter = (saleDate: Date) =>
+      matchesDateFilter(saleDate, filterType, selectedYear, customStart, customEnd, timeZone);
 
     const groups: Record<
       string,
@@ -19438,8 +19740,7 @@ export function Dashboard() {
       const { key, label } = getGroupingKeyAndLabel(
         saleDate,
         resolvedGrouping,
-        language,
-      );
+        language, timeZone);
       if (!groups[key]) {
         groups[key] = {
           date: saleDate,
@@ -19451,7 +19752,7 @@ export function Dashboard() {
       }
 
       groups[key].sales += 1;
-      groups[key].revenue += sale.total;
+      groups[key].revenue += sale.grossTotal;
       groups[key].photos += sale.photos || 0;
     });
 
@@ -19473,6 +19774,7 @@ export function Dashboard() {
     customEnd,
     resolvedGrouping,
     language,
+    timeZone,
   ]);
 
   const clients = useMemo(() => {
@@ -20359,6 +20661,8 @@ export function Dashboard() {
               resolvedGrouping={resolvedGrouping}
               setChartGrouping={setChartGrouping}
               isLargeRange={isLargeRange}
+              timeZone={timeZone}
+              setTimeZone={setTimeZone}
             />
           ) : activeProfile ? (
             <ProfileDashboard
